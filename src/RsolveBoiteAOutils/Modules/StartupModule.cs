@@ -48,7 +48,7 @@ namespace Rsolve.Modules
             enable.Click += (s, e) => Toggle(true);
             disable.Click += (s, e) => Toggle(false);
             open.Click += (s, e) => OpenLocation();
-            refresh.Click += (s, e) => Load();
+            refresh.Click += (s, e) => Reload();
             card.Controls.Add(Ui.Row(disable, enable, open, refresh));
             card.Controls.Add(_count);
 
@@ -67,10 +67,10 @@ namespace Rsolve.Modules
         public override void OnFirstShow()
         {
             if (Env.IsWinPE) { _count.Text = "Non disponible dans WinPE."; return; }
-            Load();
+            Reload();
         }
 
-        void Load()
+        void Reload()
         {
             _entries = new List<Entry>();
             ReadRun(RegistryHive.CurrentUser, RegistryView.Default, "Run", "Utilisateur (registre)");
@@ -172,7 +172,7 @@ namespace Rsolve.Modules
                 using (var root = RegistryKey.OpenBaseKey(e.Hive, RegistryView.Default))
                 using (var k = root.CreateSubKey(Approved + e.ApprovedKey))
                     k.SetValue(e.ApprovedName, data, RegistryValueKind.Binary);
-                Load();
+                Reload();
             }
             catch (Exception ex)
             {

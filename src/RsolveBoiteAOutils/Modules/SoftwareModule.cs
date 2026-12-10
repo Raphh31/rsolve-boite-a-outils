@@ -50,7 +50,7 @@ namespace Rsolve.Modules
             var uninstall = new RButton("Désinstaller", true);
             var refresh = new RButton("Actualiser");
             uninstall.Click += (s, e) => Uninstall();
-            refresh.Click += (s, e) => Load();
+            refresh.Click += (s, e) => Reload();
             _search.TextChanged += (s, e) => Fill();
             _junkOnly.CheckedChanged += (s, e) => Fill();
             card.Controls.Add(Ui.Row(Ui.Label("Rechercher", Theme.Body, Theme.Muted), _search, _junkOnly));
@@ -71,9 +71,9 @@ namespace Rsolve.Modules
             _page.Add(card);
         }
 
-        public override void OnFirstShow() => Load();
+        public override void OnFirstShow() => Reload();
 
-        void Load()
+        void Reload()
         {
             var list = new List<App>();
             Read(list, RegistryHive.LocalMachine, RegistryView.Registry64);
