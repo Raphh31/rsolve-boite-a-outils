@@ -213,6 +213,9 @@ namespace Rsolve.Modules
         static long EmptyDir(string dir)
         {
             if (!Directory.Exists(dir)) return 0;
+            // Sécurité : jamais la racine d'un disque ni le dossier Windows lui-même
+            var full = Path.GetFullPath(dir).TrimEnd('\\');
+            if (full.Length <= 3 || string.Equals(full, Win.TrimEnd('\\'), StringComparison.OrdinalIgnoreCase)) return 0;
             long freed = DeleteFiles(Files(dir));
             foreach (var sub in Directory.GetDirectories(dir))
             {

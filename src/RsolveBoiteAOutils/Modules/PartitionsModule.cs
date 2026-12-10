@@ -167,6 +167,19 @@ namespace Rsolve.Modules
             await RunDiskpart("Lettre " + pick, lines.ToArray());
         }
 
+        /// <summary>
+        /// Sécurité : avant d'effacer, on demande à diskpart le détail de la partition sélectionnée
+        /// et on vérifie que c'est bien celle attendue (même lettre).
+        /// </summary>
+        async Task<bool> VerifySelection()
+        {
+            if (_sel.Letter == '\0') return true;
+            var r = await PartitionService.Diskpart(Sel, SelPart, "detail partition");
+            var ok = System.Text.RegularExpressions.Regex.IsMatch(r.output, @"Volume\s+\d+\s+" + _sel.Letter + @"\s", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+            if (!ok) Log("Sécurité : diskpart ne pointe pas sur la partition attendue (" + _sel.Letter + ":). Opération annulée, actualise la liste et réessaie.");
+            return ok;
+        }
+
         async Task FormatAsync()
         {
             var fs = Dialogs.Choice(FindForm(), "Formater", "Système de fichiers :\nNTFS pour un disque interne, exFAT pour un disque ou une clé partagée avec un Mac / une TV, FAT32 pour les vieux appareils (fichiers de 4 Go max).",
@@ -175,12 +188,14 @@ namespace Rsolve.Modules
             var label = Dialogs.Text(FindForm(), "Formater", "Nom du volume :", string.IsNullOrEmpty(_sel.Label) ? "Données" : _sel.Label);
             if (label == null) return;
             if (!Dialogs.ConfirmTyped(FindForm(), "Toutes les données de " + _sel.Title + " (" + Fmt.Size(_sel.Size) + ") seront effacées.", "FORMATER")) return;
+            if (!await VerifySelection()) return;
             await RunDiskpart("Formatage en " + fs, Sel, SelPart, "format fs=" + fs.ToLowerInvariant() + " label=\"" + label.Replace("\"", "") + "\" quick");
         }
 
         async Task DeleteAsync()
         {
             if (!Dialogs.ConfirmTyped(FindForm(), "La partition " + _sel.Title + " (" + Fmt.Size(_sel.Size) + ") et tout son contenu vont être supprimés.", "SUPPRIMER")) return;
+            if (!await VerifySelection()) return;
             await RunDiskpart("Suppression de la partition", Sel, SelPart, "delete partition override");
         }
 
