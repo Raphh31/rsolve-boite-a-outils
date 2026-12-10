@@ -104,13 +104,14 @@ namespace Rsolve.UI
 
             AddModule("Disques", () => new DisksModule());
             AddModule("Partitions", () => new PartitionsModule());
+            AddModule("Pilotes", () => new DriversModule(), winpe: false);
             AddModule("Sauvegarde", () => new BackupModule());
             AddModule("Image et clonage", () => new ImageModule());
             AddModule("Plantages", () => new CrashModule());
             AddModule("Réparations", () => new RepairModule());
-            AddModule("Nettoyage", () => new CleanupModule());
-            AddModule("Démarrage", () => new StartupModule());
-            AddModule("Logiciels", () => new SoftwareModule());
+            AddModule("Nettoyage", () => new CleanupModule(), winpe: false);
+            AddModule("Démarrage", () => new StartupModule(), winpe: false);
+            AddModule("Logiciels", () => new SoftwareModule(), winpe: false);
             AddModule("Réseau", () => new NetworkModule());
             AddModule("Système", () => new SystemModule());
             AddModule(Env.IsWinPE ? "Outils WinPE" : "Clé WinPE", () => new WinPEModule());
@@ -118,8 +119,10 @@ namespace Rsolve.UI
             Shown += (s, e) => { if (_items.Count > 0) Select(_items[0].button); };
         }
 
-        void AddModule(string title, Func<ModuleView> factory)
+        void AddModule(string title, Func<ModuleView> factory, bool winpe = true)
         {
+            // Certains modules n'ont pas de sens dans WinPE (ils agissent sur le Windows en cours)
+            if (Env.IsWinPE && !winpe) return;
             var b = new Button
             {
                 Text = "   " + title,
