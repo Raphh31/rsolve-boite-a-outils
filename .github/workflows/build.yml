@@ -1,0 +1,49 @@
+name: Build
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+
+      - name: Compiler
+        run: dotnet build src/RsolveBoiteAOutils/RsolveBoiteAOutils.csproj -c Release -nologo -p:Version=1.0.${{ github.run_number }}
+
+      - name: Préparer les fichiers
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory dist | Out-Null
+          Copy-Item src/RsolveBoiteAOutils/bin/Release/net48/RsolveBoiteAOutils.exe dist/
+          if (Test-Path src/RsolveBoiteAOutils/bin/Release/net48/RsolveBoiteAOutils.exe.config) {
+            Copy-Item src/RsolveBoiteAOutils/bin/Release/net48/RsolveBoiteAOutils.exe.config dist/
+          }
+          Compress-Archive -Path dist/* -DestinationPath RsolveBoiteAOutils.zip
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: RsolveBoiteAOutils
+          path: dist/
+
+      - name: Publier la release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v1.0.${{ github.run_number }}
+          name: Rsolve Boîte à outils 1.0.${{ github.run_number }}
+          body: |
+            Télécharge **RsolveBoiteAOutils.exe** et lance-le (droits admin demandés).
+            Si Windows affiche « Windows a protégé votre ordinateur » : Informations complémentaires, puis Exécuter quand même.
+          files: |
+            dist/RsolveBoiteAOutils.exe
+            RsolveBoiteAOutils.zip

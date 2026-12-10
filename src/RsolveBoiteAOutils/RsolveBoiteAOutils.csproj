@@ -1,0 +1,39 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net48</TargetFramework>
+    <UseWindowsForms>true</UseWindowsForms>
+    <EnableWindowsTargeting>true</EnableWindowsTargeting>
+    <LangVersion>latest</LangVersion>
+    <Nullable>disable</Nullable>
+    <AssemblyName>RsolveBoiteAOutils</AssemblyName>
+    <RootNamespace>Rsolve</RootNamespace>
+    <ApplicationIcon>Assets\rsolve.ico</ApplicationIcon>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <PlatformTarget>AnyCPU</PlatformTarget>
+    <Prefer32Bit>false</Prefer32Bit>
+    <AllowUnsafeBlocks>false</AllowUnsafeBlocks>
+    <Version>1.0.0</Version>
+    <Product>Rsolve Boîte à outils</Product>
+    <AssemblyTitle>Rsolve Boîte à outils</AssemblyTitle>
+    <Description>Rsolve Boîte à outils : diagnostic et dépannage Windows</Description>
+    <Company>Rsolve</Company>
+    <Authors>Rsolve</Authors>
+    <Copyright>© 2026 Rsolve</Copyright>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Reference Include="System.Management" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <EmbeddedResource Include="Assets\logo-sombre.png" LogicalName="Rsolve.logo-sombre.png" />
+    <EmbeddedResource Include="Assets\rsolve.ico" LogicalName="Rsolve.rsolve.ico" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.NETFramework.ReferenceAssemblies" Version="1.0.3" PrivateAssets="all" />
+  </ItemGroup>
+
+</Project>

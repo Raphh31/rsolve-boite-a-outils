@@ -1,0 +1,262 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Runtime.InteropServices;
+using System.Threading.Tasks;
+using System.Windows.Forms;
+using Rsolve.Core;
+using Rsolve.UI;
+
+namespace Rsolve.Modules
+{
+    /// <summary>Libère de la place : fichiers temporaires, caches, corbeille, ancienne version de Windows.</summary>
+    public class CleanupModule : ModuleView
+    {
+        class Target
+        {
+            public string Name;
+            public string Hint;
+            public Func<long> Measure;
+            public Func<long> Clean;
+            public bool DefaultOn = true;
+            public string Confirm;
+            public CheckBox Box;
+            public Label Size;
+            public long Bytes;
+        }
+
+        readonly ScrollPage _page = new ScrollPage();
+        readonly List<Target> _targets = new List<Target>();
+        readonly Label _total = Ui.Label("Calcul en cours…", Theme.H2, Theme.Accent);
+        readonly RButton _clean = new RButton("Nettoyer la sélection", true);
+        readonly RButton _rescan = new RButton("Recalculer");
+        readonly TextBox _console = Ui.Console();
+
+        public override string Title => "Nettoyage";
+        public override bool WorksInWinPE => false;
+
+        static string Win => Environment.GetFolderPath(Environment.SpecialFolder.Windows);
+        static string Local => Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+        static string ProgData => Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData);
+        static string SysDrive => Path.GetPathRoot(Win);
+
+        public CleanupModule()
+        {
+            Controls.Add(_page);
+            _page.Add(Ui.Label("Nettoyage", Theme.H1));
+            _page.Add(Ui.Muted("Supprime ce qui ne sert plus. Les fichiers en cours d'utilisation sont simplement ignorés."));
+
+            Add("Fichiers temporaires de l'utilisateur", "Dossier TEMP de ta session.", Path.GetTempPath());
+            Add("Fichiers temporaires de Windows", "Dossier Windows\\Temp.", Path.Combine(Win, "Temp"));
+            Add("Cache de Windows Update", "Mises à jour déjà installées, téléchargées en double.", Path.Combine(Win, "SoftwareDistribution", "Download"));
+            Add("Rapports d'erreurs Windows", "Rapports de plantage déjà envoyés ou inutiles.", Path.Combine(ProgData, "Microsoft", "Windows", "WER"));
+            Add("Optimisation de la distribution", "Morceaux de mises à jour partagés avec d'autres PC.", Path.Combine(Win, "ServiceProfiles", "NetworkService", "AppData", "Local", "Microsoft", "Windows", "DeliveryOptimization", "Cache"));
+            _targets.Add(new Target
+            {
+                Name = "Miniatures des images",
+                Hint = "Aperçus d'images de l'Explorateur, recréés automatiquement.",
+                Measure = () => Files(Path.Combine(Local, "Microsoft", "Windows", "Explorer"), "thumbcache_*.db").Sum(f => SafeLen(f)),
+                Clean = () => DeleteFiles(Files(Path.Combine(Local, "Microsoft", "Windows", "Explorer"), "thumbcache_*.db")),
+            });
+            _targets.Add(new Target
+            {
+                Name = "Corbeille",
+                Hint = "Fichiers supprimés de tous les disques.",
+                Measure = RecycleBinSize,
+                Clean = EmptyRecycleBin,
+                DefaultOn = false,
+            });
+            _targets.Add(new Target
+            {
+                Name = "Ancienne installation de Windows (Windows.old)",
+                Hint = "Copie de l'ancien Windows après une mise à jour majeure. La supprimer empêche de revenir en arrière.",
+                Measure = () => DirSize(Path.Combine(SysDrive, "Windows.old")),
+                Clean = DeleteWindowsOld,
+                DefaultOn = false,
+                Confirm = "Supprimer Windows.old ? Tu ne pourras plus revenir à la version précédente de Windows.",
+            });
+
+            foreach (var t in _targets)
+            {
+                var card = new Card { Padding = new Padding(14, 8, 14, 8) };
+                t.Box = Ui.Check(t.Name, t.DefaultOn);
+                t.Box.Font = Theme.Bold;
+                t.Box.CheckedChanged += (s, e) => UpdateTotal();
+                t.Size = Ui.Label("…", Theme.Body, Theme.Muted);
+                card.Controls.Add(Ui.Row(t.Box, t.Size));
+                card.Controls.Add(Ui.Muted(t.Hint));
+                _page.Add(card);
+            }
+
+            var dism = new Card("Nettoyage des composants Windows",
+                "Supprime les anciennes versions des composants remplacés par les mises à jour (DISM). Peut libérer plusieurs Go, prend quelques minutes.");
+            var dismBtn = new RButton("Lancer le nettoyage des composants");
+            dismBtn.Click += async (s, e) =>
+            {
+                dismBtn.Enabled = false;
+                _console.Clear();
+                var code = await Runner.RunAsync(Runner.Sys("dism.exe"), "/Online /Cleanup-Image /StartComponentCleanup", l => Safe(() => _console.AppendText(l + Environment.NewLine)));
+                Safe(() => { _console.AppendText(code == 0 ? "Terminé." : "Terminé (code " + code + ")."); dismBtn.Enabled = true; });
+            };
+            dism.Controls.Add(Ui.Row(dismBtn));
+            _page.Add(dism);
+
+            var bottom = new Card();
+            bottom.Controls.Add(_total);
+            bottom.Controls.Add(Ui.Row(_clean, _rescan));
+            bottom.Controls.Add(_console);
+            _page.Add(bottom);
+
+            _clean.Click += async (s, e) => await CleanAsync();
+            _rescan.Click += async (s, e) => await MeasureAsync();
+        }
+
+        void Add(string name, string hint, string dir)
+        {
+            _targets.Add(new Target
+            {
+                Name = name,
+                Hint = hint,
+                Measure = () => DirSize(dir),
+                Clean = () => EmptyDir(dir),
+            });
+        }
+
+        public override async void OnFirstShow() => await MeasureAsync();
+
+        async Task MeasureAsync()
+        {
+            _clean.Enabled = false;
+            _total.Text = "Calcul en cours…";
+            foreach (var t in _targets)
+            {
+                var target = t;
+                target.Bytes = await Task.Run(() => { try { return target.Measure(); } catch { return 0L; } });
+                target.Size.Text = Fmt.Size(target.Bytes, false);
+            }
+            UpdateTotal();
+            _clean.Enabled = true;
+        }
+
+        void UpdateTotal()
+        {
+            var sum = _targets.Where(t => t.Box.Checked).Sum(t => t.Bytes);
+            _total.Text = Fmt.Size(sum, false) + " à libérer";
+        }
+
+        async Task CleanAsync()
+        {
+            var selected = _targets.Where(t => t.Box.Checked).ToList();
+            if (selected.Count == 0) return;
+            foreach (var t in selected.Where(x => x.Confirm != null))
+                if (MessageBox.Show(t.Confirm, "Rsolve", MessageBoxButtons.YesNo, MessageBoxIcon.Warning) != DialogResult.Yes) t.Box.Checked = false;
+            selected = _targets.Where(t => t.Box.Checked).ToList();
+
+            _clean.Enabled = false;
+            _console.Clear();
+            long freed = 0;
+            foreach (var t in selected)
+            {
+                var target = t;
+                var f = await Task.Run(() => { try { return target.Clean(); } catch { return 0L; } });
+                freed += f;
+                _console.AppendText(target.Name + " : " + Fmt.Size(f, false) + " libérés" + Environment.NewLine);
+            }
+            _console.AppendText("Total : " + Fmt.Size(freed, false) + " libérés." + Environment.NewLine);
+            await MeasureAsync();
+        }
+
+        // ---------- Fichiers ----------
+
+        static long SafeLen(string f) { try { return new FileInfo(f).Length; } catch { return 0; } }
+
+        static IEnumerable<string> Files(string dir, string pattern = "*")
+        {
+            try { return Directory.Exists(dir) ? Directory.GetFiles(dir, pattern) : new string[0]; }
+            catch { return new string[0]; }
+        }
+
+        static long DirSize(string dir)
+        {
+            if (!Directory.Exists(dir)) return 0;
+            long total = 0;
+            var stack = new Stack<string>();
+            stack.Push(dir);
+            while (stack.Count > 0)
+            {
+                var d = stack.Pop();
+                try { foreach (var f in Directory.GetFiles(d)) total += SafeLen(f); } catch { }
+                try { foreach (var s in Directory.GetDirectories(d)) stack.Push(s); } catch { }
+            }
+            return total;
+        }
+
+        static long DeleteFiles(IEnumerable<string> files)
+        {
+            long freed = 0;
+            foreach (var f in files)
+            {
+                try
+                {
+                    var len = SafeLen(f);
+                    File.SetAttributes(f, FileAttributes.Normal);
+                    File.Delete(f);
+                    freed += len;
+                }
+                catch { }
+            }
+            return freed;
+        }
+
+        /// <summary>Vide un dossier sans supprimer le dossier lui-même.</summary>
+        static long EmptyDir(string dir)
+        {
+            if (!Directory.Exists(dir)) return 0;
+            long freed = DeleteFiles(Files(dir));
+            foreach (var sub in Directory.GetDirectories(dir))
+            {
+                freed += EmptyDir(sub);
+                try { Directory.Delete(sub, false); } catch { }
+            }
+            return freed;
+        }
+
+        static long DeleteWindowsOld()
+        {
+            var dir = Path.Combine(SysDrive, "Windows.old");
+            if (!Directory.Exists(dir)) return 0;
+            var before = DirSize(dir);
+            // Les fichiers appartiennent à TrustedInstaller : on reprend la main avant de supprimer
+            Runner.Capture(Runner.Sys("takeown.exe"), "/F \"" + dir + "\" /R /A /D O", 1800000);
+            Runner.Capture(Runner.Sys("icacls.exe"), "\"" + dir + "\" /grant *S-1-5-32-544:F /T /C /Q", 1800000);
+            Runner.Capture(Runner.Sys("cmd.exe"), "/c rd /s /q \"" + dir + "\"", 1800000);
+            return before - DirSize(dir);
+        }
+
+        // ---------- Corbeille ----------
+
+        [StructLayout(LayoutKind.Sequential, Pack = 4)]
+        struct SHQUERYRBINFO { public int cbSize; public long i64Size; public long i64NumItems; }
+
+        [DllImport("shell32.dll", CharSet = CharSet.Unicode)]
+        static extern int SHQueryRecycleBin(string root, ref SHQUERYRBINFO info);
+
+        [DllImport("shell32.dll", CharSet = CharSet.Unicode)]
+        static extern int SHEmptyRecycleBin(IntPtr hwnd, string root, uint flags);
+
+        static long RecycleBinSize()
+        {
+            var info = new SHQUERYRBINFO { cbSize = Marshal.SizeOf(typeof(SHQUERYRBINFO)) };
+            return SHQueryRecycleBin(null, ref info) == 0 ? info.i64Size : 0;
+        }
+
+        static long EmptyRecycleBin()
+        {
+            var size = RecycleBinSize();
+            // 1 = sans confirmation, 2 = sans barre de progression, 4 = sans son
+            SHEmptyRecycleBin(IntPtr.Zero, null, 7);
+            return size;
+        }
+    }
+}

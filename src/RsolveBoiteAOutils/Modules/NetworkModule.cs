@@ -1,0 +1,177 @@
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.IO;
+using System.Linq;
+using System.Net;
+using System.Net.NetworkInformation;
+using System.Net.Sockets;
+using System.Threading.Tasks;
+using System.Windows.Forms;
+using Rsolve.Core;
+using Rsolve.UI;
+
+namespace Rsolve.Modules
+{
+    /// <summary>Cartes réseau, test de connexion pas à pas et test de débit.</summary>
+    public class NetworkModule : ModuleView
+    {
+        readonly ScrollPage _page = new ScrollPage();
+        readonly Card _adapters = new Card("Cartes réseau");
+        readonly TextBox _console = Ui.Console();
+        readonly RButton _test = new RButton("Tester la connexion", true);
+        readonly RButton _speed = new RButton("Tester le débit");
+
+        public override string Title => "Réseau";
+
+        public NetworkModule()
+        {
+            Controls.Add(_page);
+            _page.Add(Ui.Label("Réseau", Theme.H1));
+            _page.Add(Ui.Muted("Configuration des cartes réseau et diagnostic de la connexion, étape par étape."));
+            _page.Add(_adapters);
+
+            var tests = new Card("Diagnostic", "Le test vérifie dans l'ordre : la box (passerelle), internet, la résolution des noms (DNS), puis l'accès aux sites sécurisés.");
+            tests.Controls.Add(Ui.Row(_test, _speed));
+            tests.Controls.Add(_console);
+            _page.Add(tests);
+
+            _test.Click += async (s, e) => await TestAsync();
+            _speed.Click += async (s, e) => await SpeedAsync();
+            ServicePointManager.SecurityProtocol |= (SecurityProtocolType)3072;
+        }
+
+        public override void OnFirstShow() => LoadAdapters();
+
+        void LoadAdapters()
+        {
+            while (_adapters.Controls.Count > 1) _adapters.Controls.RemoveAt(1);
+            var nics = NetworkInterface.GetAllNetworkInterfaces()
+                .Where(n => n.NetworkInterfaceType != NetworkInterfaceType.Loopback && n.NetworkInterfaceType != NetworkInterfaceType.Tunnel)
+                .OrderByDescending(n => n.OperationalStatus == OperationalStatus.Up)
+                .ToList();
+            foreach (var n in nics)
+            {
+                var up = n.OperationalStatus == OperationalStatus.Up;
+                var props = n.GetIPProperties();
+                var ipv4 = props.UnicastAddresses.Where(a => a.Address.AddressFamily == AddressFamily.InterNetwork).Select(a => a.Address + "/" + PrefixOf(a)).ToList();
+                var gw = props.GatewayAddresses.Select(g => g.Address).Where(a => a.AddressFamily == AddressFamily.InterNetwork).Select(a => a.ToString()).ToList();
+                var dns = props.DnsAddresses.Where(a => a.AddressFamily == AddressFamily.InterNetwork).Select(a => a.ToString()).ToList();
+
+                _adapters.Controls.Add(Ui.Label(n.Name + "  ·  " + (up ? "connectée" : "déconnectée"), Theme.Bold, up ? Theme.Success : Theme.Muted));
+                if (!up) { _adapters.Controls.Add(Ui.Muted(n.Description)); continue; }
+                _adapters.Controls.Add(Ui.KeyValues(new[]
+                {
+                    new KeyValuePair<string, string>("Carte", n.Description),
+                    new KeyValuePair<string, string>("Vitesse", n.Speed > 0 ? (n.Speed / 1_000_000) + " Mb/s" : "?"),
+                    new KeyValuePair<string, string>("Adresse MAC", string.Join(":", n.GetPhysicalAddress().GetAddressBytes().Select(b => b.ToString("X2")))),
+                    new KeyValuePair<string, string>("Adresse IP", string.Join(", ", ipv4)),
+                    new KeyValuePair<string, string>("Passerelle (box)", gw.Count > 0 ? string.Join(", ", gw) : "aucune"),
+                    new KeyValuePair<string, string>("DNS", dns.Count > 0 ? string.Join(", ", dns) : "aucun"),
+                    new KeyValuePair<string, string>("DHCP", SafeDhcp(props)),
+                }));
+            }
+        }
+
+        static string PrefixOf(UnicastIPAddressInformation a)
+        {
+            try { return a.PrefixLength.ToString(); } catch { return "?"; }
+        }
+
+        static string SafeDhcp(IPInterfaceProperties p)
+        {
+            try { return p.GetIPv4Properties()?.IsDhcpEnabled == true ? "automatique" : "adresse fixe"; } catch { return "?"; }
+        }
+
+        void Write(string s) => Safe(() => _console.AppendText(s + Environment.NewLine));
+
+        async Task TestAsync()
+        {
+            _test.Enabled = false;
+            _console.Clear();
+            await Task.Run(() =>
+            {
+                var gw = NetworkInterface.GetAllNetworkInterfaces()
+                    .Where(n => n.OperationalStatus == OperationalStatus.Up)
+                    .SelectMany(n => n.GetIPProperties().GatewayAddresses)
+                    .Select(g => g.Address).FirstOrDefault(a => a.AddressFamily == AddressFamily.InterNetwork && !a.Equals(IPAddress.Any));
+
+                if (gw == null) Write("✗ Aucune passerelle : le PC n'est relié à aucune box ou réseau (câble, Wi-Fi, pilote réseau ?).");
+                else if (!Ping(gw.ToString(), "la box (" + gw + ")")) Write("  → Vérifie le câble ou le Wi-Fi, et que la box est allumée.");
+
+                var net = Ping("1.1.1.1", "internet (1.1.1.1)") | Ping("8.8.8.8", "internet (8.8.8.8)");
+                if (!net) Write("  → La box ne donne pas accès à internet (panne opérateur, box à redémarrer).");
+
+                try
+                {
+                    var sw = Stopwatch.StartNew();
+                    Dns.GetHostAddresses("www.google.com");
+                    Write("✓ Résolution des noms (DNS) : OK en " + sw.ElapsedMilliseconds + " ms");
+                }
+                catch { Write("✗ Résolution des noms (DNS) : échec  → change de DNS (1.1.1.1) ou réinitialise le réseau."); }
+
+                try
+                {
+                    var req = (HttpWebRequest)WebRequest.Create("https://www.microsoft.com");
+                    req.Method = "HEAD";
+                    req.Timeout = 8000;
+                    var sw = Stopwatch.StartNew();
+                    using (req.GetResponse()) { }
+                    Write("✓ Sites sécurisés (HTTPS) : OK en " + sw.ElapsedMilliseconds + " ms");
+                }
+                catch (WebException ex) when (ex.Response != null) { Write("✓ Sites sécurisés (HTTPS) : OK"); }
+                catch (Exception ex) { Write("✗ Sites sécurisés (HTTPS) : " + ex.Message + "  → vérifie la date et l'heure du PC, le proxy ou l'antivirus."); }
+            });
+            Write("Test terminé.");
+            _test.Enabled = true;
+        }
+
+        bool Ping(string host, string label)
+        {
+            try
+            {
+                using (var p = new System.Net.NetworkInformation.Ping())
+                {
+                    var times = new List<long>();
+                    for (int i = 0; i < 4; i++)
+                    {
+                        var r = p.Send(host, 1500);
+                        if (r.Status == IPStatus.Success) times.Add(r.RoundtripTime);
+                    }
+                    if (times.Count == 0) { Write("✗ " + label + " : ne répond pas"); return false; }
+                    Write("✓ " + label + " : " + times.Average().ToString("0") + " ms, " + (4 - times.Count) + " perte(s) sur 4");
+                    return true;
+                }
+            }
+            catch (Exception ex) { Write("✗ " + label + " : " + ex.Message); return false; }
+        }
+
+        async Task SpeedAsync()
+        {
+            _speed.Enabled = false;
+            Write("Test de débit descendant (téléchargement de 25 Mo)…");
+            await Task.Run(() =>
+            {
+                try
+                {
+                    var req = (HttpWebRequest)WebRequest.Create("https://speed.cloudflare.com/__down?bytes=25000000");
+                    req.UserAgent = "RsolveBoiteAOutils/1.0";
+                    req.Timeout = 30000;
+                    var buffer = new byte[81920];
+                    long total = 0;
+                    var sw = Stopwatch.StartNew();
+                    using (var resp = req.GetResponse())
+                    using (var s = resp.GetResponseStream())
+                    {
+                        int n;
+                        while ((n = s.Read(buffer, 0, buffer.Length)) > 0) total += n;
+                    }
+                    var mbps = total * 8 / sw.Elapsed.TotalSeconds / 1_000_000;
+                    Write("Débit descendant : " + mbps.ToString("0.0") + " Mb/s (" + Fmt.Size(total) + " en " + sw.Elapsed.TotalSeconds.ToString("0.0") + " s)");
+                }
+                catch (Exception ex) { Write("Test de débit impossible : " + ex.Message); }
+            });
+            _speed.Enabled = true;
+        }
+    }
+}

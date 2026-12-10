@@ -1,0 +1,33 @@
+using System;
+using System.IO;
+using System.Windows.Forms;
+using Rsolve.Core;
+using Rsolve.UI;
+
+namespace Rsolve
+{
+    static class Program
+    {
+        [STAThread]
+        static void Main()
+        {
+            // Dans WinPE, les styles visuels font planter certaines applis WinForms : on les garde pour Windows
+            if (!Env.IsWinPE) Application.EnableVisualStyles();
+            Application.SetCompatibleTextRenderingDefault(false);
+            Application.ThreadException += (s, e) => Report(e.Exception);
+            AppDomain.CurrentDomain.UnhandledException += (s, e) => Report(e.ExceptionObject as Exception);
+            Application.Run(new MainForm());
+        }
+
+        static void Report(Exception ex)
+        {
+            try
+            {
+                File.AppendAllText(Path.Combine(Env.DataDir("Config"), "erreurs.log"), DateTime.Now + "  " + ex + Environment.NewLine + Environment.NewLine);
+            }
+            catch { }
+            MessageBox.Show("Une erreur inattendue s'est produite :\n\n" + ex?.Message + "\n\nLe détail est dans Config\\erreurs.log.",
+                "Rsolve Boîte à outils", MessageBoxButtons.OK, MessageBoxIcon.Error);
+        }
+    }
+}
