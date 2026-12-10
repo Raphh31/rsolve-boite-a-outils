@@ -33,6 +33,7 @@
   <ItemGroup>
     <EmbeddedResource Include="Assets\logo-sombre.png" LogicalName="Rsolve.logo-sombre.png" />
     <EmbeddedResource Include="Assets\rsolve.ico" LogicalName="Rsolve.rsolve.ico" />
+    <EmbeddedResource Include="Assets\logo-clair.png" LogicalName="Rsolve.logo-clair.png" />
     <EmbeddedResource Include="..\..\winpe\Creer-cle-WinPE.ps1" LogicalName="Rsolve.Creer-cle-WinPE.ps1" />
   </ItemGroup>
 

@@ -102,6 +102,7 @@ namespace Rsolve.UI
             Controls.Add(_content);
             Controls.Add(side);
 
+            AddModule("Bilan", () => new SummaryModule());
             AddModule("Disques", () => new DisksModule());
             AddModule("Partitions", () => new PartitionsModule());
             AddModule("Pilotes", () => new DriversModule(), winpe: false);
