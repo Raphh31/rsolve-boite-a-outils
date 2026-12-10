@@ -131,6 +131,9 @@ namespace Rsolve.Modules
             id.Controls.Add(metrics);
             top.Controls.Add(id, 1, 0);
             header.Controls.Add(top);
+            var surface = new RButton("Test de surface (lecture seule)");
+            surface.Click += (s, e) => { using (var f = new SurfaceTestForm(d)) f.ShowDialog(FindForm()); };
+            header.Controls.Add(Ui.Row(surface));
             _detail.Add(header);
 
             // Diagnostic en clair
