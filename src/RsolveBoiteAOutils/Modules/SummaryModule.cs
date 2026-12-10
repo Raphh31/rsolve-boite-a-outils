@@ -71,11 +71,11 @@ namespace Rsolve.Modules
             _headline.ForeColor = Theme.Muted;
             _results.Controls.Clear();
             _checks = await Task.Run(() => Collect(out _pcLine));
-            Show();
+            ShowResults();
             _run.Enabled = true;
         }
 
-        void Show()
+        void ShowResults()
         {
             _results.Controls.Clear();
             var bad = _checks.Count(c => c.Level == HealthLevel.Bad);

@@ -94,7 +94,12 @@ namespace Rsolve.UI
                 Font = Theme.Small,
             };
 
+            _updateButton.Visible = false;
+            _updateButton.Dock = DockStyle.Bottom;
+            _updateButton.Click += async (s, e) => await ApplyUpdateAsync();
+
             side.Controls.Add(_nav);
+            side.Controls.Add(_updateButton);
             side.Controls.Add(version);
             side.Controls.Add(sub);
             side.Controls.Add(logo);
@@ -117,7 +122,37 @@ namespace Rsolve.UI
             AddModule("Système", () => new SystemModule());
             AddModule(Env.IsWinPE ? "Outils WinPE" : "Clé WinPE", () => new WinPEModule());
 
-            Shown += (s, e) => { if (_items.Count > 0) Select(_items[0].button); };
+            Shown += async (s, e) =>
+            {
+                if (_items.Count > 0) Select(_items[0].button);
+                await CheckUpdateAsync();
+            };
+        }
+
+        readonly RButton _updateButton = new RButton("Mise à jour disponible", true);
+        RsolvePilotes.Services.UpdateInfo _update;
+
+        async System.Threading.Tasks.Task CheckUpdateAsync()
+        {
+            if (Env.IsWinPE) return;
+            RsolvePilotes.Services.UpdateService.Repo = "Raphh31/rsolve-boite-a-outils";
+            RsolvePilotes.Services.UpdateService.AssetName = "RsolveBoiteAOutils.exe";
+            RsolvePilotes.Infra.Http.Init();
+            _update = await System.Threading.Tasks.Task.Run(() => RsolvePilotes.Services.UpdateService.Check());
+            if (_update == null) return;
+            _updateButton.Text = "Version " + _update.Version.ToString(3) + " disponible";
+            _updateButton.Visible = true;
+        }
+
+        async System.Threading.Tasks.Task ApplyUpdateAsync()
+        {
+            if (_update == null) return;
+            if (MessageBox.Show(this, "Installer la version " + _update.Version.ToString(3) + " ? La boîte à outils va se fermer puis se relancer.",
+                    "Rsolve", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
+            var info = _update;
+            var r = await System.Threading.Tasks.Task.Run(() => RsolvePilotes.Services.UpdateService.Apply(info));
+            if (r.Ok) Application.Exit();
+            else MessageBox.Show(this, r.Message, "Rsolve", MessageBoxButtons.OK, MessageBoxIcon.Warning);
         }
 
         void AddModule(string title, Func<ModuleView> factory, bool winpe = true)

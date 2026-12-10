@@ -7,35 +7,54 @@ WinForms .NET Framework 4.8, thème sombre Rsolve, un seul exe.
 
 Onglet **Releases** : `RsolveBoiteAOutils.exe`. Chaque push sur `main` recompile l'exe.
 Lancé depuis une clé USB en FAT32 ou exFAT, Windows ne bloque normalement pas l'exe (SmartScreen).
+Mise à jour intégrée : un bouton apparaît en bas du menu quand une nouvelle version sort (le repo doit être **public**).
 
 ## Modules
 
 | Module | Ce qu'il fait | WinPE |
 |---|---|---|
-| **Disques** | Santé façon Hard Disk Sentinel / CrystalDiskInfo : score en %, température, heures, données écrites, usure SSD, secteurs réalloués et instables, tous les attributs SMART (SATA) et le journal de santé NVMe, partitions et remplissage, rapport HTML | Oui |
-| **Réparations** | SFC, DISM RestoreHealth, réinitialisation Windows Update et réseau, analyse du disque. Dans WinPE : réparation du démarrage (bcdboot) et SFC hors ligne | Oui (outils dédiés) |
-| **Nettoyage** | Temporaires, cache Windows Update, rapports d'erreurs, miniatures, corbeille, Windows.old, nettoyage des composants DISM | Non |
-| **Démarrage** | Programmes lancés au démarrage, activation / désactivation comme le Gestionnaire des tâches | Non |
-| **Logiciels** | Logiciels installés, repérage des logiciels souvent inutiles, désinstallation | Non |
-| **Réseau** | Cartes réseau (IP, passerelle, DNS), diagnostic pas à pas, test de débit | Oui |
-| **Système** | Infos du PC, clé Windows du BIOS et activation, santé de la batterie, test mémoire, analyse Defender | En partie |
+| **Bilan** | Tour du PC en un clic, vert / orange / rouge : disques, espace libre, RAM, activation, antivirus, mises à jour, redémarrage en attente, TPM et Secure Boot, démarrage, plantages, batterie. **Rapport d'intervention** client en HTML avec logo, nom du client et ce qui a été fait | Oui (partiel) |
+| **Disques** | Santé façon Hard Disk Sentinel / CrystalDiskInfo : score, température, heures, données écrites, usure SSD, secteurs réalloués/instables, attributs SMART (SATA) et journal NVMe, partitions, rapport HTML. **Test de surface** en lecture seule (carte des temps de réponse, zones illisibles, test rapide) | Oui |
+| **Partitions** | Carte graphique des disques, changer la lettre, formater, agrandir, réduire, créer, supprimer, initialiser, effacer un disque, convertir le disque de Windows de MBR en GPT (mbr2gpt). Partitions de Windows protégées | Oui |
+| **Pilotes** | Moteur de Rsolve Pilotes : Windows Update, Catalogue Microsoft, pilotes manquants, carte graphique AMD/NVIDIA/Intel, carte mère, sauvegarde avant installation | Non |
+| **Sauvegarde** | Données du client avant réinstallation : dossiers perso, OneDrive local, profils des navigateurs, Wi-Fi, liste des logiciels. Restauration dans le nouveau compte | Oui |
+| **Image et clonage** | Capture d'une partition en .wim et restauration (DISM + bcdboot), clonage disque à disque secteur par secteur | Oui (conseillé) |
+| **Plantages** | Écrans bleus (codes expliqués), arrêts brutaux, erreurs disque, matérielles (WHEA) et du pilote graphique, logiciels qui plantent, minidumps, pistes de résolution | Oui (journaux du Windows installé) |
+| **Réparations** | SFC, DISM RestoreHealth, réinitialisation Windows Update et réseau, analyse du disque. WinPE : réparation du démarrage (bcdboot), SFC hors ligne | Oui |
+| **Nettoyage** | Temporaires, cache Windows Update, rapports d'erreurs, miniatures, corbeille, Windows.old, nettoyage des composants | Non |
+| **Démarrage** | Programmes au démarrage, activation / désactivation | Non |
+| **Logiciels** | Logiciels installés, repérage des inutiles, désinstallation. **Pack d'installation winget** (Chrome, 7-Zip, VLC…), mise à jour de tous les logiciels, retrait des applis préinstallées (Candy Crush, TikTok…) | Non |
+| **Réseau** | Cartes réseau, diagnostic pas à pas (box, internet, DNS, HTTPS), test de débit | Oui |
+| **Système** | Infos du PC, clé Windows du BIOS et activation, santé batterie, test mémoire, analyse Defender | Partiel |
+| **Clé WinPE / Outils WinPE** | Sous Windows : prépare le script de création de la clé. Dans WinPE : invite de commandes, bloc-notes, registre, clavier AZERTY, réseau, charger un pilote (drvload), injecter des pilotes dans le Windows installé, BitLocker (état, déverrouillage), redémarrer / éteindre | Oui |
+
+## Créer la clé WinPE
+
+1. Installer [Windows ADK](https://learn.microsoft.com/windows-hardware/get-started/adk-install) et le module **Windows PE add-on**.
+2. Dans la boîte à outils : **Clé WinPE > Préparer le script** (ou prendre `winpe/Creer-cle-WinPE.ps1`).
+3. Lancer `LANCER.cmd` en administrateur → crée `Rsolve-WinPE.iso` sur le Bureau (à mettre sur une clé **Ventoy**),
+   ou en PowerShell admin : `.\Creer-cle-WinPE.ps1 -Cle E` pour écrire directement sur la clé E:.
+4. Option `-Pilotes D:\Pilotes` pour ajouter des pilotes de stockage (Intel VMD/RST, RAID) ou réseau.
+
+Composants ajoutés : WMI, .NET, Scripting, PowerShell, StorageWMI, DismCmdlets, EnhancedStorage, SecureStartup (BitLocker), FMAPI. Langue, clavier et fuseau horaire français. La boîte à outils se lance au démarrage.
+
+## Sécurité des opérations
+
+- Lecture seule par défaut (santé, test de surface, bilan, plantages).
+- Toute opération qui écrit sur un disque demande une confirmation, et les plus dangereuses demandent de **retaper un mot** (FORMATER, SUPPRIMER, EFFACER n, CLONER n, RESTAURER X).
+- Les partitions de Windows (EFI, récupération, réservée) ne peuvent pas être supprimées ni formatées ; le disque du Windows en cours ne peut pas être effacé ni servir de destination de clonage.
 
 ## Lecture de la santé des disques
 
-- **SATA** : commandes SMART via `SMART_RCV_DRIVE_DATA`, ou `IOCTL_ATA_PASS_THROUGH` en secours (valeurs + seuils).
+- **SATA** : `SMART_RCV_DRIVE_DATA`, ou `IOCTL_ATA_PASS_THROUGH` en secours (valeurs + seuils).
 - **NVMe** : journal de santé (page 02h) via `IOCTL_STORAGE_QUERY_PROPERTY` (Windows 10 et plus).
 - **Complément** : compteurs de fiabilité de Windows (`MSFT_StorageReliabilityCounter`).
 - Boîtiers USB et cartes RAID ne transmettent souvent pas le SMART : l'appli le dit clairement.
 
-Score : on part de 100 % et on retire des points pour chaque signe de casse (secteurs réalloués, instables, non corrigibles, erreurs NVMe, surchauffe). Un seuil fabricant dépassé plafonne le score à 10 %, l'usure d'un SSD le plafonne à sa durée de vie restante.
-
-## WinPE
-
-À intégrer dans l'image WinPE : composants `WinPE-WMI`, `WinPE-NetFx`, `WinPE-StorageWMI` (et `WinPE-PowerShell` pour plus tard).
-L'appli détecte WinPE toute seule et adapte les modules.
-
 ## À venir
 
-Partitions, sauvegarde des données du client, image système et clonage, températures, Pilotes, test de surface et régénération des disques, génération du WinPE.
+- Régénération des disques durs (réécriture des zones faibles, façon Hard Disk Sentinel)
+- Températures processeur et carte graphique (LibreHardwareMonitor + pilote PawnIO)
+- Fusion complète de Rsolve Pilotes (retour de version, ignorés, historique) dans le module Pilotes
 
 Charte graphique : `brand/DA-Rsolve.md`.

@@ -139,7 +139,8 @@ namespace RsolvePilotes.Services
     /// <summary>Mise à jour de l'appli depuis les releases GitHub (le repo doit être public).</summary>
     public static class UpdateService
     {
-        public const string Repo = "Raphh31/rsolve-pilotes";
+        public static string Repo = "Raphh31/rsolve-pilotes";
+        public static string AssetName = "RsolvePilotes.exe";
 
         public static Version Current => Assembly.GetExecutingAssembly().GetName().Version;
 
@@ -151,7 +152,7 @@ namespace RsolvePilotes.Services
                 var tag = Json.Str(rel, "tag_name");
                 var v = Versions.Parse(tag);
                 if (v == null) return null;
-                var asset = Json.Arr(rel, "assets").FirstOrDefault(a => Json.Str(a, "name").Equals("RsolvePilotes.exe", StringComparison.OrdinalIgnoreCase));
+                var asset = Json.Arr(rel, "assets").FirstOrDefault(a => Json.Str(a, "name").Equals(AssetName, StringComparison.OrdinalIgnoreCase));
                 if (asset == null) return null;
                 var cur = new Version(Current.Major, Current.Minor, Math.Max(0, Current.Build));
                 var remote = new Version(v.Major, v.Minor, Math.Max(0, v.Build));
@@ -167,7 +168,7 @@ namespace RsolvePilotes.Services
             try
             {
                 var current = Process.GetCurrentProcess().MainModule.FileName;
-                var newExe = Path.Combine(Path.GetTempPath(), "RsolvePilotes_nouveau.exe");
+                var newExe = Path.Combine(Path.GetTempPath(), Path.GetFileNameWithoutExtension(AssetName) + "_nouveau.exe");
                 using (var wc = new WebClient())
                 {
                     wc.Headers[HttpRequestHeader.UserAgent] = "RsolvePilotes/1.0";
@@ -176,7 +177,7 @@ namespace RsolvePilotes.Services
                 if (new FileInfo(newExe).Length < 50000) return OperationResult.Fail("Fichier téléchargé invalide");
 
                 var pid = Process.GetCurrentProcess().Id;
-                var script = Path.Combine(Path.GetTempPath(), "RsolvePilotes_maj.cmd");
+                var script = Path.Combine(Path.GetTempPath(), Path.GetFileNameWithoutExtension(AssetName) + "_maj.cmd");
                 File.WriteAllText(script,
                     "@echo off\r\n" +
                     ":attente\r\n" +
