@@ -152,7 +152,8 @@ namespace Rsolve.UI
 
         /// <summary>Conteneurs, tableaux et barres prennent toute la largeur ; boutons et pastilles gardent la leur.</summary>
         static bool Stretches(Control c)
-            => c is Panel || c is DataGridView || c is TextBoxBase || c is FillBar || c is ProgressBar || c is ListView;
+            => c is Panel || c is DataGridView || c is TextBoxBase || c is FillBar || c is ProgressBar || c is ListView
+               || (c.Anchor & (AnchorStyles.Left | AnchorStyles.Right)) == (AnchorStyles.Left | AnchorStyles.Right);
 
         public override Size GetPreferredSize(Size proposed)
         {

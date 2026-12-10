@@ -103,6 +103,7 @@ namespace Rsolve.UI
             Controls.Add(side);
 
             AddModule("Disques", () => new DisksModule());
+            AddModule("Partitions", () => new PartitionsModule());
             AddModule("Réparations", () => new RepairModule());
             AddModule("Nettoyage", () => new CleanupModule());
             AddModule("Démarrage", () => new StartupModule());
