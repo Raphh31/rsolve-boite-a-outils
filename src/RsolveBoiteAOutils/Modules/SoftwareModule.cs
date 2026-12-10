@@ -69,6 +69,146 @@ namespace Rsolve.Modules
             _grid.Columns[4].FillWeight = 70;
             card.Controls.Add(_grid);
             _page.Add(card);
+
+            _page.Add(WingetCard());
+            _page.Add(AppxCard());
+        }
+
+        // ---------- Installation et mise à jour via winget ----------
+
+        static readonly (string id, string name, bool on)[] Pack =
+        {
+            ("Google.Chrome", "Google Chrome", true),
+            ("Mozilla.Firefox", "Firefox", false),
+            ("7zip.7zip", "7-Zip", true),
+            ("VideoLAN.VLC", "VLC", true),
+            ("Adobe.Acrobat.Reader.64-bit", "Adobe Acrobat Reader", true),
+            ("TheDocumentFoundation.LibreOffice", "LibreOffice", false),
+            ("Notepad++.Notepad++", "Notepad++", false),
+            ("Microsoft.VCRedist.2015+.x64", "Visual C++ (jeux et logiciels)", true),
+            ("Microsoft.DotNet.DesktopRuntime.8", ".NET Desktop 8", false),
+            ("Microsoft.PowerToys", "PowerToys", false),
+            ("Discord.Discord", "Discord", false),
+            ("Valve.Steam", "Steam", false),
+            ("Zoom.Zoom", "Zoom", false),
+            ("AnyDesk.AnyDesk", "AnyDesk (assistance à distance)", false),
+            ("TeamViewer.TeamViewer", "TeamViewer", false),
+            ("Malwarebytes.Malwarebytes", "Malwarebytes", false),
+        };
+
+        readonly TextBox _wingetLog = Ui.Console();
+        readonly List<(string id, CheckBox box)> _packBoxes = new List<(string, CheckBox)>();
+
+        Card WingetCard()
+        {
+            var c = new Card("Installer et mettre à jour (winget)",
+                "Installe en silence les logiciels cochés, directement depuis les sites des éditeurs via le gestionnaire officiel de Windows. Idéal juste après une réinstallation.");
+            var row = new FlowLayoutPanel { AutoSize = true, BackColor = System.Drawing.Color.Transparent, WrapContents = true };
+            foreach (var p in Pack)
+            {
+                var b = Ui.Check(p.name, p.on);
+                _packBoxes.Add((p.id, b));
+                row.Controls.Add(b);
+            }
+            c.Controls.Add(row);
+            var install = new RButton("Installer la sélection", true);
+            var upgrade = new RButton("Mettre à jour tous les logiciels");
+            var list = new RButton("Voir les mises à jour disponibles");
+            install.Click += async (s, e) =>
+            {
+                var ids = _packBoxes.Where(x => x.box.Checked).Select(x => x.id).ToList();
+                if (ids.Count == 0) return;
+                install.Enabled = false;
+                foreach (var id in ids)
+                {
+                    WLog("— Installation de " + id);
+                    await Winget("install --id " + id + " -e --silent --accept-package-agreements --accept-source-agreements --disable-interactivity");
+                }
+                WLog("Installation terminée.");
+                install.Enabled = true;
+                Reload();
+            };
+            upgrade.Click += async (s, e) =>
+            {
+                upgrade.Enabled = false;
+                await Winget("upgrade --all --silent --accept-package-agreements --accept-source-agreements --disable-interactivity");
+                WLog("Mises à jour terminées.");
+                upgrade.Enabled = true;
+                Reload();
+            };
+            list.Click += async (s, e) => await Winget("upgrade --accept-source-agreements --disable-interactivity");
+            c.Controls.Add(Ui.Row(install, upgrade, list));
+            c.Controls.Add(_wingetLog);
+            return c;
+        }
+
+        void WLog(string s) => Safe(() => _wingetLog.AppendText(s + Environment.NewLine));
+
+        async System.Threading.Tasks.Task Winget(string args)
+        {
+            // winget est un alias d'appli : on passe par cmd pour qu'il soit trouvé
+            var code = await Runner.RunAsync(Runner.Sys("cmd.exe"), "/c winget " + args, l =>
+            {
+                // On masque les barres de progression animées de winget
+                var t = l.Trim();
+                if (t.Length == 0 || t.All(ch => "-\\|/█▒░ ".IndexOf(ch) >= 0) || t.Contains("██")) return;
+                WLog(t);
+            }, System.Text.Encoding.UTF8);
+            if (code == 9009 || code == 1) WLog("winget introuvable : installe « Programme d'installation d'application » depuis le Microsoft Store (Windows 10 1809 minimum).");
+        }
+
+        // ---------- Applis préinstallées (Microsoft Store) ----------
+
+        static readonly (string pattern, string name)[] Bloat =
+        {
+            ("king.com.*", "Jeux King (Candy Crush…)"),
+            ("*Disney*", "Disney+"),
+            ("*TikTok*", "TikTok"),
+            ("*Facebook*", "Facebook"),
+            ("*Instagram*", "Instagram"),
+            ("SpotifyAB.SpotifyMusic", "Spotify (préinstallé)"),
+            ("AmazonVideo.PrimeVideo", "Prime Video"),
+            ("Microsoft.MicrosoftSolitaireCollection", "Solitaire (avec pubs)"),
+            ("Microsoft.BingNews", "Actualités"),
+            ("Microsoft.GetHelp", "Obtenir de l'aide"),
+            ("Microsoft.Getstarted", "Astuces"),
+            ("Microsoft.WindowsFeedbackHub", "Hub de commentaires"),
+            ("Clipchamp.Clipchamp", "Clipchamp"),
+            ("Microsoft.549981C3F5F10", "Cortana"),
+            ("*McAfee*", "McAfee (Store)"),
+            ("*Booking*", "Booking.com"),
+        };
+
+        readonly TextBox _appxLog = Ui.Console();
+
+        Card AppxCard()
+        {
+            var c = new Card("Applis préinstallées inutiles",
+                "Applis du Microsoft Store ajoutées d'office (jeux, réseaux sociaux, pubs). Retirées pour le compte actuel, elles se réinstallent depuis le Store si besoin.");
+            var row = new FlowLayoutPanel { AutoSize = true, BackColor = System.Drawing.Color.Transparent, WrapContents = true };
+            var boxes = new List<(string pattern, CheckBox box)>();
+            foreach (var b in Bloat)
+            {
+                var cb = Ui.Check(b.name, true);
+                boxes.Add((b.pattern, cb));
+                row.Controls.Add(cb);
+            }
+            c.Controls.Add(row);
+            var remove = new RButton("Retirer celles qui sont présentes", true);
+            remove.Click += async (s, e) =>
+            {
+                var patterns = boxes.Where(x => x.box.Checked).Select(x => "'" + x.pattern + "'").ToList();
+                if (patterns.Count == 0) return;
+                if (!Dialogs.Confirm(FindForm(), "Retirer les applis cochées qui sont installées ?")) return;
+                remove.Enabled = false;
+                var script = "$p=@(" + string.Join(",", patterns) + "); foreach($x in $p){ Get-AppxPackage -Name $x | ForEach-Object { Write-Output ('Retrait : ' + $_.Name); Remove-AppxPackage -Package $_.PackageFullName -ErrorAction SilentlyContinue } }; Write-Output 'Terminé.'";
+                await Runner.RunAsync(Runner.Sys(@"WindowsPowerShell\v1.0\powershell.exe"), "-NoProfile -ExecutionPolicy Bypass -Command \"" + script + "\"",
+                    l => Safe(() => _appxLog.AppendText(l + Environment.NewLine)));
+                remove.Enabled = true;
+            };
+            c.Controls.Add(Ui.Row(remove));
+            c.Controls.Add(_appxLog);
+            return c;
         }
 
         public override void OnFirstShow() => Reload();

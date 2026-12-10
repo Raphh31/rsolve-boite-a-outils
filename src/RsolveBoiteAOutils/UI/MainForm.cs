@@ -105,6 +105,7 @@ namespace Rsolve.UI
             AddModule("Disques", () => new DisksModule());
             AddModule("Partitions", () => new PartitionsModule());
             AddModule("Sauvegarde", () => new BackupModule());
+            AddModule("Image et clonage", () => new ImageModule());
             AddModule("Plantages", () => new CrashModule());
             AddModule("Réparations", () => new RepairModule());
             AddModule("Nettoyage", () => new CleanupModule());
