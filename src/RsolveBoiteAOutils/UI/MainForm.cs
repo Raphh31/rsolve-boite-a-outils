@@ -113,6 +113,7 @@ namespace Rsolve.UI
             AddModule("Logiciels", () => new SoftwareModule());
             AddModule("Réseau", () => new NetworkModule());
             AddModule("Système", () => new SystemModule());
+            AddModule(Env.IsWinPE ? "Outils WinPE" : "Clé WinPE", () => new WinPEModule());
 
             Shown += (s, e) => { if (_items.Count > 0) Select(_items[0].button); };
         }
