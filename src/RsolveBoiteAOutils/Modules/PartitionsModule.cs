@@ -168,16 +168,45 @@ namespace Rsolve.Modules
         }
 
         /// <summary>
-        /// Sécurité : avant d'effacer, on demande à diskpart le détail de la partition sélectionnée
-        /// et on vérifie que c'est bien celle attendue (même lettre).
+        /// Sécurité : avant d'effacer, on demande à diskpart le détail de la partition sélectionnée et on
+        /// vérifie que c'est bien celle attendue : même position sur le disque (décalage en octets, présent
+        /// dans la sortie quelle que soit la langue) et même lettre s'il y en a une. Diskpart et Windows ne
+        /// numérotent pas toujours les partitions pareil (partitions étendues MBR) : ce contrôle l'évite.
         /// </summary>
         async Task<bool> VerifySelection()
         {
-            if (_sel.Letter == '\0') return true;
             var r = await PartitionService.Diskpart(Sel, SelPart, "detail partition");
-            var ok = System.Text.RegularExpressions.Regex.IsMatch(r.output, @"Volume\s+\d+\s+" + _sel.Letter + @"\s", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
-            if (!ok) Log("Sécurité : diskpart ne pointe pas sur la partition attendue (" + _sel.Letter + ":). Opération annulée, actualise la liste et réessaie.");
-            return ok;
+            var re = System.Text.RegularExpressions.Regex.Escape(_sel.Offset.ToString(System.Globalization.CultureInfo.InvariantCulture));
+            var okOffset = _sel.Offset > 0 && System.Text.RegularExpressions.Regex.IsMatch(r.output, @"(?<!\d)" + re + @"(?!\d)");
+            var okLetter = _sel.Letter == '\0' || System.Text.RegularExpressions.Regex.IsMatch(r.output, @"Volume\s+\d+\s+" + _sel.Letter + @"\s",
+                System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+            if (!okOffset || !okLetter)
+                Log("Sécurité : diskpart ne pointe pas sur la partition attendue (" + _sel.Title + "). Opération annulée : actualise la liste et réessaie.");
+            return okOffset && okLetter;
+        }
+
+        static int MaxLabel(string fs) => fs == "FAT32" ? 11 : fs == "exFAT" ? 15 : 32;
+
+        /// <summary>Demande le nom du volume et le rend sûr (caractères autorisés, longueur selon le système de fichiers).</summary>
+        string AskLabel(string title, string fs, string current)
+        {
+            var label = Dialogs.Text(FindForm(), title, "Nom du volume (" + MaxLabel(fs) + " caractères max) :", current);
+            if (label == null) return null;
+            var safe = PartitionService.SafeLabel(label, MaxLabel(fs));
+            if (fs == "FAT32") safe = safe.ToUpperInvariant();
+            return safe;
+        }
+
+        /// <summary>Lecteurs (lettres) présents sur un disque, pour repérer une installation de Windows ou la clé de l'appli.</summary>
+        static List<char> LettersOf(DiskLayout d) => d.Parts.Where(p => p.Letter != '\0').Select(p => char.ToUpperInvariant(p.Letter)).ToList();
+
+        static bool HasWindowsInstall(DiskLayout d)
+            => LettersOf(d).Any(l => { try { return File.Exists(l + @":\Windows\System32\config\SYSTEM"); } catch { return false; } });
+
+        static bool HostsThisApp(DiskLayout d)
+        {
+            var root = Path.GetPathRoot(AppDomain.CurrentDomain.BaseDirectory) ?? "";
+            return root.Length >= 2 && root[1] == ':' && LettersOf(d).Contains(char.ToUpperInvariant(root[0]));
         }
 
         async Task FormatAsync()
@@ -185,15 +214,23 @@ namespace Rsolve.Modules
             var fs = Dialogs.Choice(FindForm(), "Formater", "Système de fichiers :\nNTFS pour un disque interne, exFAT pour un disque ou une clé partagée avec un Mac / une TV, FAT32 pour les vieux appareils (fichiers de 4 Go max).",
                 new[] { "NTFS", "exFAT", "FAT32" });
             if (fs == null) return;
-            var label = Dialogs.Text(FindForm(), "Formater", "Nom du volume :", string.IsNullOrEmpty(_sel.Label) ? "Données" : _sel.Label);
+            var label = AskLabel("Formater", fs, string.IsNullOrEmpty(_sel.Label) ? "Données" : _sel.Label);
             if (label == null) return;
+            if (_sel.Letter != '\0' && HostsThisAppLetter(_sel.Letter)) { Log("Impossible : la boîte à outils tourne depuis ce lecteur."); return; }
             if (!Dialogs.ConfirmTyped(FindForm(), "Toutes les données de " + _sel.Title + " (" + Fmt.Size(_sel.Size) + ") seront effacées.", "FORMATER")) return;
             if (!await VerifySelection()) return;
-            await RunDiskpart("Formatage en " + fs, Sel, SelPart, "format fs=" + fs.ToLowerInvariant() + " label=\"" + label.Replace("\"", "") + "\" quick");
+            await RunDiskpart("Formatage en " + fs, Sel, SelPart, "format fs=" + fs.ToLowerInvariant() + " label=\"" + label + "\" quick");
+        }
+
+        static bool HostsThisAppLetter(char letter)
+        {
+            var root = Path.GetPathRoot(AppDomain.CurrentDomain.BaseDirectory) ?? "";
+            return root.Length >= 2 && root[1] == ':' && char.ToUpperInvariant(root[0]) == char.ToUpperInvariant(letter);
         }
 
         async Task DeleteAsync()
         {
+            if (_sel.Letter != '\0' && HostsThisAppLetter(_sel.Letter)) { Log("Impossible : la boîte à outils tourne depuis ce lecteur."); return; }
             if (!Dialogs.ConfirmTyped(FindForm(), "La partition " + _sel.Title + " (" + Fmt.Size(_sel.Size) + ") et tout son contenu vont être supprimés.", "SUPPRIMER")) return;
             if (!await VerifySelection()) return;
             await RunDiskpart("Suppression de la partition", Sel, SelPart, "delete partition override");
@@ -232,11 +269,11 @@ namespace Rsolve.Modules
             if (mb == null) return;
             var fs = Dialogs.Choice(FindForm(), "Créer une partition", "Système de fichiers :", new[] { "NTFS", "exFAT", "FAT32" });
             if (fs == null) return;
-            var label = Dialogs.Text(FindForm(), "Créer une partition", "Nom du volume :", "Données");
+            var label = AskLabel("Créer une partition", fs, "Données");
             if (label == null) return;
             var sizeArg = mb.Value >= maxMb - 1 ? "" : " size=" + mb.Value;
             await RunDiskpart("Création d'une partition de " + Fmt.Num(mb.Value) + " Mo", Sel, "create partition primary" + sizeArg,
-                "format fs=" + fs.ToLowerInvariant() + " label=\"" + label.Replace("\"", "") + "\" quick", "assign");
+                "format fs=" + fs.ToLowerInvariant() + " label=\"" + label + "\" quick", "assign");
         }
 
         async Task InitAsync()
@@ -249,7 +286,9 @@ namespace Rsolve.Modules
         {
             var d = _selDisk;
             if (d.HoldsWindows) return;
-            if (!Dialogs.ConfirmTyped(FindForm(), "TOUT le disque " + d.Number + " (" + d.Name + ", " + Fmt.Size(d.Size) + ") va être effacé : toutes les partitions et toutes les données.", "EFFACER " + d.Number)) return;
+            if (HostsThisApp(d)) { Log("Impossible : la boîte à outils tourne depuis ce disque."); return; }
+            var windows = HasWindowsInstall(d) ? "\n\nATTENTION : ce disque contient une installation de Windows." : "";
+            if (!Dialogs.ConfirmTyped(FindForm(), "TOUT le disque " + d.Number + " (" + d.Name + ", " + Fmt.Size(d.Size) + ") va être effacé : toutes les partitions et toutes les données." + windows, "EFFACER " + d.Number)) return;
             await RunDiskpart("Effacement du disque " + d.Number, "select disk " + d.Number, "clean", "convert gpt");
         }
 

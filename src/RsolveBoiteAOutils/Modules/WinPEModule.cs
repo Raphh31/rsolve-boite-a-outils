@@ -175,12 +175,18 @@ namespace Rsolve.Modules
 
         async Task UnlockAsync()
         {
-            var letter = Dialogs.Text(FindForm(), "BitLocker", "Lettre du lecteur chiffré :", "C");
-            if (string.IsNullOrEmpty(letter)) return;
-            var key = Dialogs.Text(FindForm(), "BitLocker", "Clé de récupération (48 chiffres, tirets compris) :", "");
+            var letter = (Dialogs.Text(FindForm(), "BitLocker", "Lettre du lecteur chiffré :", "C") ?? "").Trim().TrimEnd(':', '\\');
+            if (letter.Length == 0) return;
+            if (letter.Length != 1 || !char.IsLetter(letter[0])) { Log("Lettre de lecteur invalide."); return; }
+            var key = Dialogs.Text(FindForm(), "BitLocker", "Clé de récupération (48 chiffres, avec ou sans tirets) :", "");
             if (string.IsNullOrEmpty(key)) return;
-            Log("> Déverrouillage de " + letter.Substring(0, 1).ToUpperInvariant() + ":");
-            var code = await Runner.RunAsync(Runner.Sys("manage-bde.exe"), "-unlock " + letter.Substring(0, 1) + ": -RecoveryPassword " + key.Trim(), Log);
+            // On ne garde que les chiffres et on remet le format attendu par manage-bde (8 groupes de 6)
+            var digits = new string(key.Where(char.IsDigit).ToArray());
+            if (digits.Length != 48) { Log("La clé doit contenir 48 chiffres (" + digits.Length + " saisis)."); return; }
+            var formatted = string.Join("-", Enumerable.Range(0, 8).Select(i => digits.Substring(i * 6, 6)));
+            var l = letter.ToUpperInvariant();
+            Log("> Déverrouillage de " + l + ":");
+            var code = await Runner.RunAsync(Runner.Sys("manage-bde.exe"), "-unlock " + l + ": -RecoveryPassword " + formatted, Log);
             Log(code == 0 ? "Lecteur déverrouillé." : "Échec du déverrouillage (clé incorrecte ?).");
         }
     }

@@ -54,17 +54,32 @@ namespace Rsolve.Perf
                 }
             if (url == null) throw new Exception("aucun exe PresentMon trouvé dans la dernière version publiée");
 
-            var dest = Path.Combine(ToolBox.Dir, name);
+            if (!url.StartsWith("https://github.com/GameTechDev/PresentMon/releases/download/", StringComparison.OrdinalIgnoreCase))
+                throw new Exception("adresse de téléchargement inattendue : " + url);
+            var dest = Path.Combine(ToolBox.Dir, Path.GetFileName(name));
             log?.Invoke("Téléchargement de " + name + "…");
             ToolBox.Download(url, dest);
-            var signer = Signature.IsValid(dest) ? Signature.Signer(dest) : "";
+            // Empreinte gardée dans HKLM : l'exe ne sera relancé que s'il n'a pas été modifié depuis
+            TrustStore.Remember(dest);
+            var signer = Authenticode.IsValid(dest) ? Authenticode.Signer(dest) : "";
             log?.Invoke(signer.Length > 0 ? "PresentMon prêt (signé par " + signer + ")." : "PresentMon prêt.");
             return dest;
+        }
+
+        /// <summary>
+        /// L'exe est rangé à côté de la boîte à outils et lancé en administrateur : on vérifie qu'il est
+        /// signé par Intel, ou identique à celui qu'on a téléchargé nous-mêmes.
+        /// </summary>
+        public static bool IsTrusted(string exe)
+        {
+            try { return File.Exists(exe) && (Authenticode.IsSignedBy(exe, "Intel") || TrustStore.IsKnown(exe)); }
+            catch { return false; }
         }
 
         /// <summary>Arrête proprement une capture en cours (PresentMon écrit alors la fin du fichier).</summary>
         public static void StopSession(string exe)
         {
+            if (!IsTrusted(exe)) return;
             try
             {
                 var p = Process.Start(new ProcessStartInfo(exe, "--terminate_existing_session --session_name " + SessionName)
@@ -99,6 +114,8 @@ namespace Rsolve.Perf
 
         public static BenchCapture Start(string exe, int pid, string processName, int seconds, string csvPath)
         {
+            if (!PresentMonTool.IsTrusted(exe))
+                throw new InvalidOperationException("PresentMon a été modifié depuis son téléchargement : supprime-le du dossier Outils, il sera retéléchargé.");
             var c = new BenchCapture { Exe = exe, CsvPath = csvPath, ProcessId = pid, ProcessName = processName, Seconds = seconds, Started = DateTime.Now };
             var args = new StringBuilder();
             args.Append("--process_id ").Append(pid);

@@ -13,6 +13,8 @@ namespace Rsolve
         {
             // En premier : les DLL intégrées (capteurs) doivent pouvoir être trouvées avant tout le reste
             EmbeddedLibs.Register();
+            // Après une mise à jour : supprime l'ancienne version renommée
+            if (!Env.IsWinPE) RsolvePilotes.Services.UpdateService.CleanupAfterUpdate();
             // Dans WinPE, les styles visuels font planter certaines applis WinForms : on les garde pour Windows
             if (!Env.IsWinPE) Application.EnableVisualStyles();
             Application.SetCompatibleTextRenderingDefault(false);

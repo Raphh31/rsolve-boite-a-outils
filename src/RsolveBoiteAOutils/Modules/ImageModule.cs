@@ -93,6 +93,26 @@ namespace Rsolve.Modules
 
         static string SafeLabel(DriveInfo d) { try { return d.VolumeLabel; } catch { return ""; } }
 
+        /// <summary>Lettre du lecteur d'où tourne la boîte à outils (clé USB) : jamais une destination.</summary>
+        static string AppLetter
+        {
+            get
+            {
+                var root = Path.GetPathRoot(AppDomain.CurrentDomain.BaseDirectory) ?? "";
+                return root.Length >= 2 && root[1] == ':' ? root.Substring(0, 1).ToUpperInvariant() : "";
+            }
+        }
+
+        static long UsedBytes(string letter)
+        {
+            try { var d = new DriveInfo(letter); return d.TotalSize - d.TotalFreeSpace; } catch { return 0; }
+        }
+
+        static long FreeBytes(string letter)
+        {
+            try { return new DriveInfo(letter).AvailableFreeSpace; } catch { return 0; }
+        }
+
         // ---------- Capture ----------
 
         async Task CaptureAsync()
@@ -110,6 +130,11 @@ namespace Rsolve.Modules
             if (dstVol == null) return;
             var name = Dialogs.Text(FindForm(), "Capturer", "Nom de l'image :", "Image_" + letter + "_" + DateTime.Now.ToString("yyyy-MM-dd"));
             if (string.IsNullOrEmpty(name)) return;
+            // Une image .wim « fast » fait en général 50 à 70 % des données : on prévient si la place risque de manquer
+            var need = (long)(UsedBytes(letter) * 0.7);
+            if (FreeBytes(dstVol.Substring(0, 1)) < need &&
+                !Dialogs.Confirm(FindForm(), "Il risque de manquer de place sur " + dstVol.Substring(0, 2) + " (environ " + Fmt.Size(need) + " nécessaires, "
+                                            + Fmt.Size(FreeBytes(dstVol.Substring(0, 1))) + " libres). Continuer quand même ?")) return;
             var folder = Path.Combine(dstVol.Substring(0, 2) + "\\", "Images Rsolve");
             Directory.CreateDirectory(folder);
             var file = Path.Combine(folder, Env.SafeFileName(name) + ".wim");
@@ -134,7 +159,12 @@ namespace Rsolve.Modules
             }
             if (string.IsNullOrEmpty(wim) || !File.Exists(wim)) return;
 
-            var target = Dialogs.Choice(FindForm(), "Restaurer", "Partition de destination (son contenu sera effacé) :", Volumes().Where(v => !v.StartsWith(wim.Substring(0, 1))).ToArray());
+            // Une image peut contenir plusieurs éditions (install.wim d'un ISO Windows) : on laisse choisir
+            var index = await PickIndexAsync(wim);
+            if (index == null) return;
+
+            var target = Dialogs.Choice(FindForm(), "Restaurer", "Partition de destination (son contenu sera effacé) :",
+                Volumes().Where(v => !v.StartsWith(wim.Substring(0, 1)) && (AppLetter.Length == 0 || !v.StartsWith(AppLetter))).ToArray());
             if (target == null) return;
             var letter = target.Substring(0, 1);
             if (!Env.IsWinPE && letter.Equals(SysLetter, StringComparison.OrdinalIgnoreCase))
@@ -149,16 +179,42 @@ namespace Rsolve.Modules
             Log(fmt.code == 0 ? "Formatée." : fmt.output);
 
             Log("> Restauration de l'image");
-            var code = await Dism("/Apply-Image /ImageFile:\"" + wim + "\" /Index:1 /ApplyDir:" + letter + ":\\ /CheckIntegrity");
+            var code = await Dism("/Apply-Image /ImageFile:\"" + wim + "\" /Index:" + index.Value + " /ApplyDir:" + letter + ":\\ /CheckIntegrity");
             if (code != 0) { Log("Échec de la restauration (code " + code + ")."); return; }
             Log("Image restaurée.");
 
             var win = letter + ":\\Windows";
             if (Directory.Exists(win) && Dialogs.Confirm(FindForm(), "C'est une image de Windows. Recréer les fichiers de démarrage pour qu'il démarre ?"))
             {
-                var b = await Runner.RunAsync(Runner.Sys("bcdboot.exe"), win + " /f ALL", Log);
+                var b = await Runner.RunAsync(Runner.Sys("bcdboot.exe"), "\"" + win + "\" /f ALL", Log);
                 Log(b == 0 ? "Démarrage configuré." : "bcdboot a échoué (code " + b + ") : utilise Réparations > Réparer le démarrage.");
             }
+        }
+
+        /// <summary>Liste les éditions contenues dans l'image (dism /Get-WimInfo) et fait choisir s'il y en a plusieurs.</summary>
+        async Task<int?> PickIndexAsync(string wim)
+        {
+            var lines = new List<string>();
+            await Runner.RunAsync(Runner.Sys("dism.exe"), "/English /Get-WimInfo /WimFile:\"" + wim + "\"", l => lines.Add(l));
+            var items = new List<(int index, string name)>();
+            for (int i = 0; i < lines.Count; i++)
+            {
+                var m = System.Text.RegularExpressions.Regex.Match(lines[i], @"^\s*Index\s*:\s*(\d+)", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+                if (!m.Success) continue;
+                var name = "";
+                if (i + 1 < lines.Count)
+                {
+                    var n = System.Text.RegularExpressions.Regex.Match(lines[i + 1], @"^\s*Name\s*:\s*(.+)$", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+                    if (n.Success) name = n.Groups[1].Value.Trim();
+                }
+                items.Add((int.Parse(m.Groups[1].Value), name));
+            }
+            if (items.Count == 0) { Log("Image illisible : " + string.Join(" ", lines.Skip(Math.Max(0, lines.Count - 3)))); return null; }
+            if (items.Count == 1) return items[0].index;
+            var labels = items.Select(x => x.index + " · " + (x.name.Length > 0 ? x.name : "édition " + x.index)).ToArray();
+            var pick = Dialogs.Choice(FindForm(), "Restaurer", "Cette image contient plusieurs éditions. Laquelle installer ?", labels);
+            if (pick == null) return null;
+            return items[Array.IndexOf(labels, pick)].index;
         }
 
         async Task<int> Dism(string args)
@@ -195,7 +251,9 @@ namespace Rsolve.Modules
                 MessageBox.Show(FindForm(), "Ce disque contient le Windows en cours : le cloner pendant qu'il tourne donnerait une copie incohérente. Démarre sur la clé WinPE Rsolve.", "Rsolve");
                 return;
             }
-            var targets = disks.Where(d => d.Number != src.Number && !d.HoldsWindows && d.Size >= src.Size).ToList();
+            var app = AppLetter;
+            var targets = disks.Where(d => d.Number != src.Number && !d.HoldsWindows && d.Size >= src.Size
+                                           && !d.Parts.Any(p => p.Letter != '\0' && char.ToUpperInvariant(p.Letter).ToString() == app)).ToList();
             if (targets.Count == 0) { Log("Aucun disque de destination assez grand (au moins " + Fmt.Size(src.Size) + ")."); return; }
             var dstPick = Dialogs.Choice(FindForm(), "Cloner", "Disque DESTINATION (sera entièrement écrasé) :", targets.Select(Desc).ToArray());
             if (dstPick == null) return;
@@ -225,9 +283,10 @@ namespace Rsolve.Modules
         bool RawCopy(int src, int dst, long size, CancellationToken token)
         {
             const int Block = 4 * 1024 * 1024;
+            const int Sector = 512;
             var buffer = Native.AllocAligned(Block);
             var sw = Stopwatch.StartNew();
-            long done = 0;
+            long done = 0, badBytes = 0;
             try
             {
                 using (var hs = Native.OpenRaw(src, false))
@@ -237,12 +296,12 @@ namespace Rsolve.Modules
                     {
                         if (token.IsCancellationRequested) { Log("Clonage arrêté : le disque de destination est incomplet et inutilisable en l'état."); return false; }
                         int len = (int)Math.Min(Block, size - done);
-                        len -= len % 4096;   // garde des lectures alignées
+                        len -= len % Sector;   // lectures alignées sur les secteurs (512 octets, y compris la fin du disque)
                         if (len <= 0) break;
-                        if (!Native.SetFilePointerEx(hs, done, out _, 0) || !Native.ReadFile(hs, buffer, len, out var got, IntPtr.Zero) || got != len)
+                        if (!ReadAt(hs, done, buffer, len))
                         {
-                            Log("Zone illisible sur la source à " + Fmt.Size(done) + " : elle est remplie de zéros sur la copie.");
-                            ZeroFill(buffer, len);
+                            // Zone abîmée : on relit par petits morceaux pour ne perdre que les secteurs vraiment illisibles
+                            badBytes += ReadSlowly(hs, done, buffer, len);
                         }
                         if (!Native.SetFilePointerEx(hd, done, out _, 0) || !Native.WriteFile(hd, buffer, len, out var put, IntPtr.Zero) || put != len)
                         {
@@ -261,6 +320,8 @@ namespace Rsolve.Modules
                     }
                     Native.SimpleIoctl(hd, Native.IOCTL_DISK_UPDATE_PROPERTIES);
                 }
+                if (badBytes > 0)
+                    Log("Attention : " + Fmt.Num(badBytes / Sector) + " secteur(s) illisible(s) sur la source, remplacés par des zéros. Les fichiers concernés peuvent être abîmés : remplace le disque source.");
                 return true;
             }
             catch (Exception ex)
@@ -272,6 +333,30 @@ namespace Rsolve.Modules
             {
                 Native.FreeAligned(buffer);
             }
+        }
+
+        static bool ReadAt(Microsoft.Win32.SafeHandles.SafeFileHandle h, long offset, IntPtr buffer, int len)
+            => Native.SetFilePointerEx(h, offset, out _, 0) && Native.ReadFile(h, buffer, len, out var got, IntPtr.Zero) && got == len;
+
+        /// <summary>Relit une zone en morceaux de 64 Ko puis secteur par secteur. Retourne le nombre d'octets illisibles (mis à zéro).</summary>
+        long ReadSlowly(Microsoft.Win32.SafeHandles.SafeFileHandle h, long offset, IntPtr buffer, int len)
+        {
+            const int Chunk = 64 * 1024, Sector = 512;
+            long bad = 0;
+            for (int o = 0; o < len; o += Chunk)
+            {
+                int clen = Math.Min(Chunk, len - o);
+                if (ReadAt(h, offset + o, IntPtr.Add(buffer, o), clen)) continue;
+                for (int so = 0; so < clen; so += Sector)
+                {
+                    var p = IntPtr.Add(buffer, o + so);
+                    if (ReadAt(h, offset + o + so, p, Sector)) continue;
+                    ZeroFill(p, Sector);
+                    bad += Sector;
+                }
+            }
+            if (bad > 0) Log("Secteurs illisibles vers " + Fmt.Size(offset) + " : " + Fmt.Num(bad / Sector) + " remplacé(s) par des zéros.");
+            return bad;
         }
 
         static void ZeroFill(IntPtr p, int len)

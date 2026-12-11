@@ -154,7 +154,8 @@ namespace Rsolve.Modules
                 if (t.Length == 0 || t.All(ch => "-\\|/█▒░ ".IndexOf(ch) >= 0) || t.Contains("██")) return;
                 WLog(t);
             }, System.Text.Encoding.UTF8);
-            if (code == 9009 || code == 1) WLog("winget introuvable : installe « Programme d'installation d'application » depuis le Microsoft Store (Windows 10 1809 minimum).");
+            if (code == 9009) WLog("winget introuvable : installe « Programme d'installation d'application » depuis le Microsoft Store (Windows 10 1809 minimum).");
+            else if (code != 0) WLog("winget a terminé avec le code " + code + " (0x" + code.ToString("X8") + ").");
         }
 
         // ---------- Applis préinstallées (Microsoft Store) ----------
@@ -184,7 +185,7 @@ namespace Rsolve.Modules
         Card AppxCard()
         {
             var c = new Card("Applis préinstallées inutiles",
-                "Applis du Microsoft Store ajoutées d'office (jeux, réseaux sociaux, pubs). Retirées pour le compte actuel, elles se réinstallent depuis le Store si besoin.");
+                "Applis du Microsoft Store ajoutées d'office (jeux, réseaux sociaux, pubs). Retirées pour tous les comptes du PC et pour les futurs comptes ; elles se réinstallent depuis le Store si besoin.");
             var row = new FlowLayoutPanel { AutoSize = true, BackColor = System.Drawing.Color.Transparent, WrapContents = true };
             var boxes = new List<(string pattern, CheckBox box)>();
             foreach (var b in Bloat)
@@ -201,8 +202,16 @@ namespace Rsolve.Modules
                 if (patterns.Count == 0) return;
                 if (!Dialogs.Confirm(FindForm(), "Retirer les applis cochées qui sont installées ?")) return;
                 remove.Enabled = false;
-                var script = "$p=@(" + string.Join(",", patterns) + "); foreach($x in $p){ Get-AppxPackage -Name $x | ForEach-Object { Write-Output ('Retrait : ' + $_.Name); Remove-AppxPackage -Package $_.PackageFullName -ErrorAction SilentlyContinue } }; Write-Output 'Terminé.'";
-                await Runner.RunAsync(Runner.Sys(@"WindowsPowerShell\v1.0\powershell.exe"), "-NoProfile -ExecutionPolicy Bypass -Command \"" + script + "\"",
+                // Retrait pour tous les comptes + retrait du « provisionnement » (sinon elles reviennent pour chaque nouveau compte).
+                // Script passé en Base64 (-EncodedCommand) : aucun souci de guillemets.
+                var script = "$ErrorActionPreference='SilentlyContinue'; $p=@(" + string.Join(",", patterns) + "); " +
+                             "foreach($x in $p){ " +
+                             "Get-AppxPackage -AllUsers -Name $x | ForEach-Object { Write-Output ('Retrait : ' + $_.Name); " +
+                             "try { Remove-AppxPackage -Package $_.PackageFullName -AllUsers -ErrorAction Stop } catch { Remove-AppxPackage -Package $_.PackageFullName } }; " +
+                             "Get-AppxProvisionedPackage -Online | Where-Object { $_.DisplayName -like $x } | ForEach-Object { Write-Output ('Plus installée pour les nouveaux comptes : ' + $_.DisplayName); " +
+                             "Remove-AppxProvisionedPackage -Online -PackageName $_.PackageName | Out-Null } }; Write-Output 'Terminé.'";
+                var encoded = Convert.ToBase64String(System.Text.Encoding.Unicode.GetBytes(script));
+                await Runner.RunAsync(Runner.Sys(@"WindowsPowerShell\v1.0\powershell.exe"), "-NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand " + encoded,
                     l => Safe(() => _appxLog.AppendText(l + Environment.NewLine)));
                 remove.Enabled = true;
             };
@@ -285,8 +294,8 @@ namespace Rsolve.Modules
         {
             if (_grid.SelectedRows.Count == 0 || !(_grid.SelectedRows[0].Tag is App a)) return;
             var cmd = !string.IsNullOrEmpty(a.Uninstall) ? a.Uninstall : a.QuietUninstall;
-            if (string.IsNullOrEmpty(cmd)) { MessageBox.Show("Ce logiciel ne fournit pas de désinstallateur.", "Rsolve"); return; }
-            if (MessageBox.Show("Désinstaller « " + a.Name + " » ?\n\nLe désinstallateur du logiciel va s'ouvrir.", "Rsolve",
+            if (string.IsNullOrEmpty(cmd)) { MessageBox.Show(FindForm(), "Ce logiciel ne fournit pas de désinstallateur.", "Rsolve"); return; }
+            if (MessageBox.Show(FindForm(), "Désinstaller « " + a.Name + " » ?\n\nLe désinstallateur du logiciel va s'ouvrir.", "Rsolve",
                     MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
             // Les désinstallateurs MSI passent par msiexec /I : on force /X pour désinstaller
             if (cmd.IndexOf("msiexec", StringComparison.OrdinalIgnoreCase) >= 0)

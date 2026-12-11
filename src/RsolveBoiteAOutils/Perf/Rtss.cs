@@ -49,7 +49,7 @@ namespace Rsolve.Perf
         public static uint Version()
         {
             uint v = 0;
-            With(p =>
+            With((p, size) =>
             {
                 if (*(uint*)p == Signature) v = *(uint*)(p + OffVersion);
                 return true;
@@ -64,7 +64,7 @@ namespace Rsolve.Perf
         public static bool Update(string text)
         {
             var data = Ansi.GetBytes(text ?? "");
-            return With(p =>
+            return With((p, size) =>
             {
                 if (*(uint*)p != Signature) return false;
                 uint version = *(uint*)(p + OffVersion);
@@ -72,7 +72,7 @@ namespace Rsolve.Perf
                 uint entrySize = *(uint*)(p + OffOsdEntrySize);
                 uint arrOffset = *(uint*)(p + OffOsdArrOffset);
                 uint arrSize = *(uint*)(p + OffOsdArrSize);
-                if (entrySize < OffTextEx || arrSize == 0) return false;
+                if (entrySize < OffTextEx || arrSize == 0 || !Fits(size, arrOffset, arrSize, entrySize)) return false;
 
                 // 1er passage : notre emplacement déjà pris ; 2e : le premier libre.
                 // L'emplacement 0 reste réservé aux clients principaux (MSI Afterburner…), comme dans le SDK.
@@ -112,12 +112,13 @@ namespace Rsolve.Perf
         /// <summary>Libère notre emplacement (le texte disparaît du jeu).</summary>
         public static void Release()
         {
-            With(p =>
+            With((p, size) =>
             {
                 if (*(uint*)p != Signature || *(uint*)(p + OffVersion) < 0x00020000) return false;
                 uint entrySize = *(uint*)(p + OffOsdEntrySize);
                 uint arrOffset = *(uint*)(p + OffOsdArrOffset);
                 uint arrSize = *(uint*)(p + OffOsdArrSize);
+                if (entrySize < OffTextEx || !Fits(size, arrOffset, arrSize, entrySize)) return false;
                 for (uint e = 1; e < arrSize; e++)
                 {
                     byte* entry = p + arrOffset + e * entrySize;
@@ -162,7 +163,11 @@ namespace Rsolve.Perf
             {
                 var view = MapViewOfFile(h, FILE_MAP_ALL_ACCESS, 0, 0, UIntPtr.Zero);
                 if (view == IntPtr.Zero) return false;
-                try { return body((byte*)view); }
+                long size = 0;
+                if (VirtualQuery(view, out var mbi, (UIntPtr)Marshal.SizeOf(typeof(MEMORY_BASIC_INFORMATION))) != UIntPtr.Zero)
+                    size = mbi.RegionSize.ToInt64();
+                if (size < 64) return false;
+                try { return body((byte*)view, size); }
                 finally { UnmapViewOfFile(view); }
             }
             catch
@@ -175,7 +180,29 @@ namespace Rsolve.Perf
             }
         }
 
-        delegate bool PtrFunc(byte* p);
+        delegate bool PtrFunc(byte* p, long size);
+
+        [StructLayout(LayoutKind.Sequential)]
+        struct MEMORY_BASIC_INFORMATION
+        {
+            public IntPtr BaseAddress;
+            public IntPtr AllocationBase;
+            public uint AllocationProtect;
+            public IntPtr RegionSize;
+            public uint State;
+            public uint Protect;
+            public uint Type;
+        }
+
+        [DllImport("kernel32.dll")]
+        static extern UIntPtr VirtualQuery(IntPtr address, out MEMORY_BASIC_INFORMATION info, UIntPtr length);
+
+        /// <summary>
+        /// Vérifie que le tableau des emplacements annoncé par RTSS tient bien dans la mémoire partagée :
+        /// on n'écrit jamais en dehors, même si la mémoire de RTSS était abîmée ou d'une version inconnue.
+        /// </summary>
+        static bool Fits(long size, uint arrOffset, uint arrSize, uint entrySize)
+            => size > 0 && arrSize < 4096 && entrySize < 16 * 1024 * 1024 && (long)arrOffset + (long)arrSize * entrySize <= size;
     }
 
     /// <summary>Trouver, lancer et installer RTSS.</summary>

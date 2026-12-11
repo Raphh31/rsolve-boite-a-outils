@@ -50,14 +50,31 @@ if (-not $Exe) {
     if (Test-Path $local) { $Exe = $local }
     else {
         Info "Téléchargement de la dernière version de la Boîte à outils"
-        $Exe = Join-Path $env:TEMP "RsolveBoiteAOutils.exe"
+        # Dossier temporaire neuf (nom imprévisible) : le fichier ne peut pas être remplacé en douce
+        $tmp = Join-Path $env:TEMP ("rsolve-" + [guid]::NewGuid().ToString('N'))
+        New-Item -ItemType Directory -Path $tmp | Out-Null
+        $Exe = Join-Path $tmp "RsolveBoiteAOutils.exe"
         [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
         try {
             $rel = Invoke-RestMethod "https://api.github.com/repos/Raphh31/rsolve-boite-a-outils/releases/latest" -Headers @{ 'User-Agent' = 'Rsolve' }
-            $url = ($rel.assets | Where-Object name -eq 'RsolveBoiteAOutils.exe').browser_download_url
+            $asset = $rel.assets | Where-Object name -eq 'RsolveBoiteAOutils.exe'
+            $url = $asset.browser_download_url
+            if ($url -notlike 'https://github.com/Raphh31/rsolve-boite-a-outils/releases/download/*') { throw "adresse inattendue : $url" }
             Invoke-WebRequest $url -OutFile $Exe -UseBasicParsing
+            # Empreinte publiée avec la release : le fichier doit être identique, octet pour octet
+            $hashAsset = $rel.assets | Where-Object name -eq 'RsolveBoiteAOutils.exe.sha256'
+            if ($hashAsset) {
+                $c = (Invoke-WebRequest $hashAsset.browser_download_url -UseBasicParsing).Content
+                if ($c -is [byte[]]) { $c = [Text.Encoding]::ASCII.GetString($c) }
+                $expected = ($c.Trim() -split '\s+')[0]
+                $actual = (Get-FileHash $Exe -Algorithm SHA256).Hash
+                if ($expected -ne $actual) { throw "empreinte SHA-256 différente de celle publiée" }
+                Ok "Empreinte SHA-256 vérifiée"
+            }
+            $name = [Reflection.AssemblyName]::GetAssemblyName($Exe).Name
+            if ($name -ne 'RsolveBoiteAOutils') { throw "le fichier téléchargé n'est pas la Boîte à outils" }
         } catch {
-            Stop-Avec "téléchargement impossible (repo privé ?). Télécharge l'exe à la main et relance avec -Exe chemin\RsolveBoiteAOutils.exe"
+            Stop-Avec "téléchargement impossible ou fichier refusé ($($_.Exception.Message)). Télécharge l'exe à la main et relance avec -Exe chemin\RsolveBoiteAOutils.exe"
         }
     }
 }
@@ -69,10 +86,19 @@ if (Test-Path "$Dossier\mount\Windows") {
     Info "Démontage d'une ancienne image restée montée"
     & dism /Unmount-Image /MountDir:"$Dossier\mount" /Discard | Out-Null
 }
-if (Test-Path $Dossier) { Remove-Item $Dossier -Recurse -Force }
+# Sécurité : on ne supprime le dossier de travail que s'il a été créé par ce script (fichier témoin) ou s'il est vide
+$Dossier = [IO.Path]::GetFullPath($Dossier).TrimEnd('\')
+if ($Dossier.Length -le 3) { Stop-Avec "-Dossier ne peut pas être la racine d'un disque." }
+$temoin = Join-Path $Dossier "rsolve-winpe.txt"
+if (Test-Path $Dossier) {
+    $vide = -not (Get-ChildItem -LiteralPath $Dossier -Force | Select-Object -First 1)
+    if ((Test-Path $temoin) -or $vide) { Remove-Item -LiteralPath $Dossier -Recurse -Force }
+    else { Stop-Avec "le dossier $Dossier existe déjà et n'a pas été créé par ce script : choisis-en un autre avec -Dossier." }
+}
 Info "Copie des fichiers WinPE (copype)"
 cmd /c "call `"$env1`" >nul && copype amd64 `"$Dossier`"" | Out-Null
 if (-not (Test-Path "$Dossier\media\sources\boot.wim")) { Stop-Avec "copype a échoué." }
+Set-Content -LiteralPath $temoin -Value "Dossier de travail de Creer-cle-WinPE.ps1 (Rsolve). Peut être supprimé." -Encoding UTF8
 
 $mount = "$Dossier\mount"
 Info "Montage de l'image"
@@ -131,8 +157,14 @@ Info "Enregistrement de l'image"
 
 if ($Cle) {
     $Cle = $Cle.TrimEnd(':', '\')
+    if ($Cle -notmatch '^[A-Za-z]$') { Stop-Avec "-Cle attend une lettre de lecteur (ex. -Cle E)." }
     $vol = Get-Volume -DriveLetter $Cle -ErrorAction SilentlyContinue
     if (-not $vol) { Stop-Avec "lecteur $($Cle): introuvable." }
+    # Sécurité : uniquement une clé ou un disque USB, jamais le disque de Windows
+    $disk = Get-Partition -DriveLetter $Cle | Get-Disk
+    if ($disk.IsBoot -or $disk.IsSystem) { Stop-Avec "$($Cle): est sur le disque de Windows : refusé." }
+    if ($disk.BusType -ne 'USB' -and $vol.DriveType -ne 'Removable') { Stop-Avec "$($Cle): n'est pas une clé ni un disque USB ($($disk.BusType)) : refusé par sécurité." }
+    Write-Host "Disque : $($disk.FriendlyName), $([math]::Round($disk.Size/1GB,1)) Go" -ForegroundColor Yellow
     Write-Host ""
     Write-Host "La clé $($Cle): ($($vol.FileSystemLabel), $([math]::Round($vol.Size/1GB,1)) Go) va être ENTIÈREMENT EFFACÉE." -ForegroundColor Yellow
     $ok = Read-Host "Tape OUI pour continuer"

@@ -165,7 +165,14 @@ namespace Rsolve.Disks
         /// <summary>Exécute un script diskpart et renvoie sa sortie.</summary>
         public static async Task<(int code, string output)> Diskpart(params string[] lines)
         {
-            var script = Path.Combine(Path.GetTempPath(), "rsolve-diskpart-" + Guid.NewGuid().ToString("N") + ".txt");
+            // Une ligne de script ne doit jamais en contenir deux (un nom de volume avec un retour à la ligne
+            // pourrait sinon glisser une commande en plus)
+            foreach (var l in lines)
+                if (l == null || l.IndexOfAny(new[] { '\r', '\n' }) >= 0) throw new ArgumentException("ligne de script diskpart invalide");
+
+            // Script dans un dossier protégé : il ne peut pas être modifié avant que diskpart le lise
+            var dir = RsolvePilotes.Infra.SecureTemp.NewDirectory("rsolve-diskpart");
+            var script = Path.Combine(dir, "script.txt");
             File.WriteAllLines(script, lines, Encoding.Default);
             var sb = new StringBuilder();
             try
@@ -175,8 +182,18 @@ namespace Rsolve.Disks
             }
             finally
             {
-                try { File.Delete(script); } catch { }
+                RsolvePilotes.Infra.SecureTemp.Delete(dir);
             }
+        }
+
+        /// <summary>Nom de volume sûr pour diskpart et format : lettres, chiffres, espace, tiret, souligné, 32 caractères max.</summary>
+        public static string SafeLabel(string label, int max = 32)
+        {
+            var sb = new StringBuilder();
+            foreach (var c in label ?? "")
+                if (char.IsLetterOrDigit(c) || c == ' ' || c == '-' || c == '_') sb.Append(c);
+            var s = sb.ToString().Trim();
+            return s.Length > max ? s.Substring(0, max).Trim() : s;
         }
     }
 }

@@ -1,4 +1,5 @@
 using System;
+using Microsoft.Win32;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
@@ -150,7 +151,7 @@ namespace Rsolve.Modules
             var selected = _targets.Where(t => t.Box.Checked).ToList();
             if (selected.Count == 0) return;
             foreach (var t in selected.Where(x => x.Confirm != null))
-                if (MessageBox.Show(t.Confirm, "Rsolve", MessageBoxButtons.YesNo, MessageBoxIcon.Warning) != DialogResult.Yes) t.Box.Checked = false;
+                if (MessageBox.Show(FindForm(), t.Confirm, "Rsolve", MessageBoxButtons.YesNo, MessageBoxIcon.Warning) != DialogResult.Yes) t.Box.Checked = false;
             selected = _targets.Where(t => t.Box.Checked).ToList();
 
             _clean.Enabled = false;
@@ -177,6 +178,12 @@ namespace Rsolve.Modules
             catch { return new string[0]; }
         }
 
+        static bool IsLink(string path)
+        {
+            try { return (File.GetAttributes(path) & FileAttributes.ReparsePoint) != 0; }
+            catch { return true; } // dans le doute, on ne descend pas dedans
+        }
+
         static long DirSize(string dir)
         {
             if (!Directory.Exists(dir)) return 0;
@@ -187,7 +194,8 @@ namespace Rsolve.Modules
             {
                 var d = stack.Pop();
                 try { foreach (var f in Directory.GetFiles(d)) total += SafeLen(f); } catch { }
-                try { foreach (var s in Directory.GetDirectories(d)) stack.Push(s); } catch { }
+                // Les liens (jonctions, liens symboliques) ne sont pas suivis : ils peuvent pointer n'importe où
+                try { foreach (var s in Directory.GetDirectories(d)) if (!IsLink(s)) stack.Push(s); } catch { }
             }
             return total;
         }
@@ -209,32 +217,58 @@ namespace Rsolve.Modules
             return freed;
         }
 
-        /// <summary>Vide un dossier sans supprimer le dossier lui-même.</summary>
+        /// <summary>
+        /// Vide un dossier sans supprimer le dossier lui-même.
+        /// Sécurité : un lien (jonction) posé dans un dossier temporaire par un programme sans droits pourrait
+        /// pointer vers des documents ou vers Windows. On supprime le lien lui-même sans jamais entrer dedans.
+        /// </summary>
         static long EmptyDir(string dir)
         {
-            if (!Directory.Exists(dir)) return 0;
-            // Sécurité : jamais la racine d'un disque ni le dossier Windows lui-même
+            if (!Directory.Exists(dir) || IsLink(dir)) return 0;
+            // Jamais la racine d'un disque ni le dossier Windows lui-même
             var full = Path.GetFullPath(dir).TrimEnd('\\');
             if (full.Length <= 3 || string.Equals(full, Win.TrimEnd('\\'), StringComparison.OrdinalIgnoreCase)) return 0;
             long freed = DeleteFiles(Files(dir));
-            foreach (var sub in Directory.GetDirectories(dir))
+            string[] subs;
+            try { subs = Directory.GetDirectories(dir); } catch { return freed; }
+            foreach (var sub in subs)
             {
+                if (IsLink(sub))
+                {
+                    try { Directory.Delete(sub, false); } catch { }   // retire le lien, pas sa cible
+                    continue;
+                }
                 freed += EmptyDir(sub);
                 try { Directory.Delete(sub, false); } catch { }
             }
             return freed;
         }
 
+        /// <summary>
+        /// Windows.old : on passe par le Nettoyage de disque de Windows (« Installations précédentes »),
+        /// qui gère lui-même les droits et les liens. Bien plus sûr qu'une suppression forcée.
+        /// </summary>
         static long DeleteWindowsOld()
         {
             var dir = Path.Combine(SysDrive, "Windows.old");
             if (!Directory.Exists(dir)) return 0;
             var before = DirSize(dir);
-            // Les fichiers appartiennent à TrustedInstaller : on reprend la main avant de supprimer
-            Runner.Capture(Runner.Sys("takeown.exe"), "/F \"" + dir + "\" /R /A /D O", 1800000);
-            Runner.Capture(Runner.Sys("icacls.exe"), "\"" + dir + "\" /grant *S-1-5-32-544:F /T /C /Q", 1800000);
-            Runner.Capture(Runner.Sys("cmd.exe"), "/c rd /s /q \"" + dir + "\"", 1800000);
-            return before - DirSize(dir);
+            const string Caches = @"SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\VolumeCaches";
+            const string Flag = "StateFlags4242";
+            var keys = new[] { "Previous Installations", "Temporary Setup Files" };
+            try
+            {
+                foreach (var k in keys)
+                    using (var key = Registry.LocalMachine.OpenSubKey(Caches + "\\" + k, true))
+                        key?.SetValue(Flag, 2, RegistryValueKind.DWord);
+                Runner.Capture(Runner.Sys("cleanmgr.exe"), "/sagerun:4242", 3600000);
+            }
+            finally
+            {
+                foreach (var k in keys)
+                    try { using (var key = Registry.LocalMachine.OpenSubKey(Caches + "\\" + k, true)) key?.DeleteValue(Flag, false); } catch { }
+            }
+            return Math.Max(0, before - DirSize(dir));
         }
 
         // ---------- Corbeille ----------

@@ -136,22 +136,30 @@ namespace Rsolve.Modules
                 d.HasBattery = Wmi.Query("SELECT Name FROM Win32_Battery").Any();
                 if (d.HasBattery && !Env.IsWinPE)
                 {
-                    var xml = Path.Combine(Path.GetTempPath(), "rsolve-batterie.xml");
+                    var tmpDir = RsolvePilotes.Infra.SecureTemp.NewDirectory("rsolve-batterie");
+                    var xml = Path.Combine(tmpDir, "batterie.xml");
                     Runner.Capture(Runner.Sys("powercfg.exe"), "/batteryreport /xml /output \"" + xml + "\"", 30000);
-                    if (File.Exists(xml))
+                    try
                     {
-                        var doc = new XmlDocument();
-                        doc.Load(xml);
-                        var ns = new XmlNamespaceManager(doc.NameTable);
-                        ns.AddNamespace("b", doc.DocumentElement.NamespaceURI);
-                        var bat = doc.SelectSingleNode("//b:Batteries/b:Battery", ns);
-                        if (bat != null)
+                        if (File.Exists(xml))
                         {
-                            long.TryParse(bat.SelectSingleNode("b:DesignCapacity", ns)?.InnerText, out d.DesignMwh);
-                            long.TryParse(bat.SelectSingleNode("b:FullChargeCapacity", ns)?.InnerText, out d.FullMwh);
-                            if (int.TryParse(bat.SelectSingleNode("b:CycleCount", ns)?.InnerText, out var c)) d.Cycles = c;
+                            var doc = new XmlDocument();
+                            doc.Load(xml);
+                            var ns = new XmlNamespaceManager(doc.NameTable);
+                            ns.AddNamespace("b", doc.DocumentElement.NamespaceURI);
+                            var bat = doc.SelectSingleNode("//b:Batteries/b:Battery", ns);
+                            if (bat != null)
+                            {
+                                long.TryParse(bat.SelectSingleNode("b:DesignCapacity", ns)?.InnerText, out d.DesignMwh);
+                                long.TryParse(bat.SelectSingleNode("b:FullChargeCapacity", ns)?.InnerText, out d.FullMwh);
+                                if (int.TryParse(bat.SelectSingleNode("b:CycleCount", ns)?.InnerText, out var c)) d.Cycles = c;
+                            }
+                            File.Delete(xml);
                         }
-                        File.Delete(xml);
+                    }
+                    finally
+                    {
+                        RsolvePilotes.Infra.SecureTemp.Delete(tmpDir);
                     }
                 }
             }
