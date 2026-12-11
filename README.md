@@ -14,9 +14,9 @@ Mise à jour intégrée : un bouton apparaît en bas du menu quand une nouvelle 
 | Module | Ce qu'il fait | WinPE |
 |---|---|---|
 | **Bilan** | Tour du PC en un clic, vert / orange / rouge : disques, espace libre, RAM, activation, antivirus, mises à jour, redémarrage en attente, TPM et Secure Boot, démarrage, plantages, batterie. **Rapport d'intervention** client en HTML avec logo, nom du client et ce qui a été fait | Oui (partiel) |
-| **Disques** | Santé façon Hard Disk Sentinel / CrystalDiskInfo : score, température, heures, données écrites, usure SSD, secteurs réalloués/instables, attributs SMART (SATA) et journal NVMe, partitions, rapport HTML. **Test de surface** en lecture seule (carte des temps de réponse, zones illisibles, test rapide) | Oui |
+| **Disques** | Santé façon Hard Disk Sentinel / CrystalDiskInfo : score, température, heures, données écrites, usure SSD, secteurs réalloués/instables, attributs SMART (SATA) et journal NVMe, partitions, rapport HTML. **Test de surface** en lecture seule (carte des temps de réponse, zones illisibles, test rapide). **Test de vitesse** façon CrystalDiskMark avec avis selon le type de disque. **Alerte firmware** pour les SSD connus pour un défaut grave (Samsung 980/990 PRO, WD SN770/SN580/SN5000, Crucial m4, 840 EVO) | Oui |
 | **Partitions** | Carte graphique des disques, changer la lettre, formater, agrandir, réduire, créer, supprimer, initialiser, effacer un disque, convertir le disque de Windows de MBR en GPT (mbr2gpt). Partitions de Windows protégées | Oui |
-| **Pilotes** | Moteur de Rsolve Pilotes : Windows Update, Catalogue Microsoft, pilotes manquants, carte graphique AMD/NVIDIA/Intel, carte mère, sauvegarde avant installation | Non |
+| **Pilotes** | Moteur de Rsolve Pilotes : Windows Update, Catalogue Microsoft, pilotes manquants, carte graphique AMD/NVIDIA/Intel, carte mère, sauvegarde avant installation. Ignorer une version ou un périphérique (clic droit), **retour à une version précédente**, sauvegarde / restauration de tous les pilotes (avant réinstallation), historique | Non |
 | **Performances** | Capteurs en direct (températures, charge, fréquences, conso, VRAM) avec courbes et enregistrement CSV. **Overlay en jeu** façon Afterburner via RTSS. **Benchmark** FPS / 1 % low / 0,1 % low / saccades avec PresentMon, rapport HTML et historique pour comparer. **Test de chauffe** du processeur avec avis sur le refroidissement. Liste de tous les capteurs | Non |
 | **Sauvegarde** | Données du client avant réinstallation : dossiers perso, OneDrive local, profils des navigateurs, Wi-Fi, liste des logiciels. Restauration dans le nouveau compte | Oui |
 | **Image et clonage** | Capture d'une partition en .wim et restauration (DISM + bcdboot), clonage disque à disque secteur par secteur | Oui (conseillé) |
@@ -62,6 +62,5 @@ Composants ajoutés : WMI, .NET, Scripting, PowerShell, StorageWMI, DismCmdlets,
 ## À venir
 
 - Régénération des disques durs (réécriture des zones faibles, façon Hard Disk Sentinel)
-- Fusion complète de Rsolve Pilotes (retour de version, ignorés, historique) dans le module Pilotes
 
 Charte graphique : `brand/DA-Rsolve.md`. Licences des composants tiers : `THIRD-PARTY-NOTICES.md`.

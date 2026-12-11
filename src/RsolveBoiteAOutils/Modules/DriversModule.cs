@@ -27,6 +27,14 @@ namespace Rsolve.Modules
         readonly VStack _checks = new VStack { BackColor = Theme.Bg };
         readonly TextBox _log = Ui.Console();
         List<DriverUpdateItem> _updates = new List<DriverUpdateItem>();
+        List<InstalledDriver> _installed = new List<InstalledDriver>();
+        readonly RButton _showIgnored = new RButton("Réafficher les ignorés");
+        readonly DataGridView _installedGrid = Ui.Grid();
+        readonly TextBox _filter = Ui.Input();
+        readonly RButton _versions = new RButton("Voir les autres versions");
+        readonly DataGridView _historyGrid = Ui.Grid();
+        readonly DataGridView _backupGrid = Ui.Grid();
+        readonly Label _backupInfo = Ui.Muted("");
 
         public override string Title => "Pilotes";
         public override bool WorksInWinPE => false;
@@ -42,7 +50,7 @@ namespace Rsolve.Modules
             head.Controls.Add(_status);
             head.Controls.Add(_detail);
             head.Controls.Add(_busyBar);
-            head.Controls.Add(Ui.Row(_analyse, _install));
+            head.Controls.Add(Ui.Row(_analyse, _install, _showIgnored));
             _page.Add(head);
 
             var list = new Card("Mises à jour et pilotes manquants", "Coche ce que tu veux installer. Les lignes orange ne sont pas clairement plus récentes que l'installé : décochées par défaut.");
@@ -71,13 +79,192 @@ namespace Rsolve.Modules
             hw.Controls.Add(_checks);
             _page.Add(hw);
 
+            // ----- Revenir à une version précédente -----
+            var rollback = new Card("Revenir à une version précédente",
+                "Pilote récent qui pose problème (écran bleu, Wi-Fi qui décroche, son qui saute) ? Choisis le périphérique et installe une version plus ancienne du Catalogue Microsoft. La liste se remplit après l'analyse.");
+            _filter.Width = 260;
+            _filter.TextChanged += (s, e) => FillInstalled();
+            rollback.Controls.Add(Ui.Row(Ui.Label("Filtrer", Theme.Body, Theme.Muted), _filter, _versions));
+            _installedGrid.Columns.Add("dev", "Périphérique");
+            _installedGrid.Columns.Add("ver", "Version installée");
+            _installedGrid.Columns.Add("date", "Date");
+            _installedGrid.Columns.Add("prov", "Éditeur");
+            _installedGrid.Columns[0].FillWeight = 220;
+            _installedGrid.CellDoubleClick += async (s, e) => { if (e.RowIndex >= 0) await ShowVersionsAsync(); };
+            _versions.Click += async (s, e) => await ShowVersionsAsync();
+            _versions.Enabled = false;
+            _installedGrid.SelectionChanged += (s, e) => _versions.Enabled = SelectedInstalled() != null;
+            rollback.Controls.Add(_installedGrid);
+            _page.Add(rollback);
+
+            // ----- Sauvegardes de pilotes -----
+            var backups = new Card("Sauvegardes de pilotes",
+                "Avant une réinstallation de Windows : sauvegarde tous les pilotes du PC sur la clé, puis réinjecte-les après (ou dans WinPE, module Outils WinPE). Les pilotes remplacés par une mise à jour sont aussi sauvegardés ici.");
+            var exportAll = new RButton("Sauvegarder tous les pilotes", true);
+            var restore = new RButton("Restaurer la sauvegarde choisie");
+            var openFolder = new RButton("Ouvrir le dossier");
+            exportAll.Click += async (s, e) => await ExportAllAsync();
+            restore.Click += async (s, e) => await RestoreBackupAsync();
+            openFolder.Click += (s, e) => Runner.Open(BackupService.Root);
+            backups.Controls.Add(Ui.Row(exportAll, restore, openFolder));
+            backups.Controls.Add(_backupInfo);
+            _backupGrid.Columns.Add("name", "Sauvegarde");
+            _backupGrid.Columns.Add("date", "Date");
+            _backupGrid.Columns.Add("details", "Contenu");
+            _backupGrid.Columns[0].FillWeight = 200;
+            backups.Controls.Add(_backupGrid);
+            _page.Add(backups);
+
+            // ----- Historique -----
+            var history = new Card("Historique des installations", "Gardé avec l'appli (sur la clé) : tu retrouves ce qui a été installé sur chaque PC.");
+            _historyGrid.Columns.Add("date", "Date");
+            _historyGrid.Columns.Add("pc", "PC");
+            _historyGrid.Columns.Add("dev", "Périphérique");
+            _historyGrid.Columns.Add("ver", "Versions");
+            _historyGrid.Columns.Add("res", "Résultat");
+            _historyGrid.Columns[2].FillWeight = 200;
+            _historyGrid.Columns[3].FillWeight = 160;
+            history.Controls.Add(_historyGrid);
+            _page.Add(history);
+
             var log = new Card("Journal");
             log.Controls.Add(_log);
             _page.Add(log);
 
             _install.Enabled = false;
+            _showIgnored.Visible = IgnoreService.Count > 0;
+            _showIgnored.Click += async (s, e) =>
+            {
+                if (!Dialogs.Confirm(FindForm(), "Oublier les " + IgnoreService.Count + " pilote(s) ignoré(s) et relancer l'analyse ?")) return;
+                IgnoreService.Clear();
+                _showIgnored.Visible = false;
+                await AnalyseAsync();
+            };
+
+            // Clic droit sur une mise à jour : l'ignorer
+            var menu = new ContextMenuStrip();
+            var ignoreVersion = new ToolStripMenuItem("Ignorer cette version");
+            var ignoreDevice = new ToolStripMenuItem("Ignorer ce périphérique (toutes les versions)");
+            menu.Items.Add(ignoreVersion);
+            menu.Items.Add(ignoreDevice);
+            ignoreVersion.Click += (s, e) => IgnoreSelected(false);
+            ignoreDevice.Click += (s, e) => IgnoreSelected(true);
+            _grid.CellMouseDown += (s, e) =>
+            {
+                if (e.Button == MouseButtons.Right && e.RowIndex >= 0)
+                {
+                    _grid.ClearSelection();
+                    _grid.Rows[e.RowIndex].Selected = true;
+                }
+            };
+            _grid.ContextMenuStrip = menu;
+            menu.Opening += (s, e) => e.Cancel = !(_grid.SelectedRows.Count > 0 && _grid.SelectedRows[0].Tag is DriverUpdateItem);
+
             _analyse.Click += async (s, e) => await AnalyseAsync();
             _install.Click += async (s, e) => await InstallAsync();
+        }
+
+        public override void OnFirstShow()
+        {
+            FillHistory();
+            FillBackups();
+        }
+
+        void IgnoreSelected(bool wholeDevice)
+        {
+            if (_grid.SelectedRows.Count == 0 || !(_grid.SelectedRows[0].Tag is DriverUpdateItem u)) return;
+            IgnoreService.Add(u, wholeDevice);
+            _updates.Remove(u);
+            if (wholeDevice) _updates.RemoveAll(x => x.IgnoreKey == u.IgnoreKey);
+            Log((wholeDevice ? "Périphérique ignoré : " : "Version ignorée : ") + u.DisplayName + (wholeDevice ? "" : " " + u.NewVersion));
+            FillGrid();
+            _showIgnored.Visible = true;
+        }
+
+        InstalledDriver SelectedInstalled()
+            => _installedGrid.SelectedRows.Count > 0 ? _installedGrid.SelectedRows[0].Tag as InstalledDriver : null;
+
+        void FillInstalled()
+        {
+            var f = (_filter.Text ?? "").Trim();
+            _installedGrid.Rows.Clear();
+            foreach (var d in _installed.Where(d => d.CanListVersions)
+                         .Where(d => f.Length == 0 || d.DeviceName.IndexOf(f, StringComparison.OrdinalIgnoreCase) >= 0 || d.Provider.IndexOf(f, StringComparison.OrdinalIgnoreCase) >= 0)
+                         .OrderBy(d => d.DeviceName))
+            {
+                var i = _installedGrid.Rows.Add(d.DeviceName, d.Version, d.DateText, d.Provider);
+                _installedGrid.Rows[i].Tag = d;
+            }
+            Ui.Fill(_installedGrid, 14);
+        }
+
+        async Task ShowVersionsAsync()
+        {
+            var d = SelectedInstalled();
+            if (d == null) return;
+            bool changed;
+            using (var f = new DriverVersionsForm(d, _engine))
+            {
+                f.ShowDialog(FindForm());
+                changed = f.Changed;
+            }
+            FillHistory();
+            if (changed) await AnalyseAsync();
+        }
+
+        void FillHistory()
+        {
+            _historyGrid.Rows.Clear();
+            foreach (var h in HistoryService.Load().Take(40))
+            {
+                var i = _historyGrid.Rows.Add(h.DateText, h.Computer, h.Device, h.VersionLine, h.Result);
+                if (!h.Success) _historyGrid.Rows[i].DefaultCellStyle.ForeColor = Theme.Warning;
+            }
+            if (_historyGrid.Rows.Count == 0) _historyGrid.Rows.Add("", "", "Aucune installation pour l'instant", "", "");
+            Ui.Fill(_historyGrid, 12);
+        }
+
+        void FillBackups()
+        {
+            _backupGrid.Rows.Clear();
+            List<BackupEntry> list;
+            try { list = BackupService.List(); } catch { list = new List<BackupEntry>(); }
+            foreach (var b in list)
+            {
+                var i = _backupGrid.Rows.Add(b.Name, b.DateText, b.Details);
+                _backupGrid.Rows[i].Tag = b;
+            }
+            _backupInfo.Text = "Dossier : " + BackupService.Root;
+            Ui.Fill(_backupGrid, 8);
+        }
+
+        async Task ExportAllAsync()
+        {
+            Status("Sauvegarde de tous les pilotes…", "Export du magasin de pilotes (pilotes tiers uniquement), ça prend une à deux minutes.");
+            _busyBar.Visible = true;
+            try
+            {
+                var r = await Task.Run(() => BackupService.ExportAll());
+                Status(r.Ok ? "Pilotes sauvegardés" : "Sauvegarde impossible", r.Message);
+            }
+            catch (Exception ex) { Status("Sauvegarde impossible", ex.Message); }
+            finally { _busyBar.Visible = false; FillBackups(); }
+        }
+
+        async Task RestoreBackupAsync()
+        {
+            if (_backupGrid.SelectedRows.Count == 0 || !(_backupGrid.SelectedRows[0].Tag is BackupEntry b)) { Status("Choisis d'abord une sauvegarde dans la liste", ""); return; }
+            if (!Dialogs.Confirm(FindForm(), "Installer les " + b.InfCount + " pilote(s) de la sauvegarde « " + b.Name + " » ?
+Windows choisit pour chaque périphérique le meilleur pilote disponible.")) return;
+            Status("Restauration des pilotes…", b.Name);
+            _busyBar.Visible = true;
+            try
+            {
+                var r = await Task.Run(() => BackupService.Restore(b.Path));
+                Status(r.Ok ? "Pilotes restaurés" : "Restauration incomplète", r.Message);
+            }
+            catch (Exception ex) { Status("Restauration impossible", ex.Message); }
+            finally { _busyBar.Visible = false; }
         }
 
         void Log(string s) => Safe(() => _log.AppendText(DateTime.Now.ToString("HH:mm:ss") + "  " + s + Environment.NewLine));
@@ -99,7 +286,10 @@ namespace Rsolve.Modules
             {
                 var r = await Task.Run(() => _engine.Analyse(Status, Log));
                 _updates = r.Updates;
+                _installed = r.Installed;
                 FillGrid();
+                FillInstalled();
+                _showIgnored.Visible = IgnoreService.Count > 0;
                 foreach (var c in r.Checks) _checks.Controls.Add(CheckCard(c));
                 var todo = _updates.Count(u => u.IsSelected);
                 var gpu = r.Checks.Count(c => c.Status == CheckStatus.Update);
@@ -175,6 +365,8 @@ namespace Rsolve.Modules
                     FillGrid();
                 }
                 Status("Installation terminée", ok + "/" + selected.Count + " installé(s)" + (reboot ? " · redémarrage nécessaire" : ""));
+                FillHistory();
+                FillBackups();
             }
             catch (Exception ex) { Status("Erreur pendant l'installation", ex.Message); }
             finally
