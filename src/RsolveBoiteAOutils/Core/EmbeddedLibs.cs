@@ -104,6 +104,7 @@ namespace Rsolve.Core
                         if (!SameContent(file, data)) throw new IOException("Fichier modifié : " + file);
                     }
                     _dir = root;
+                    CleanOld(root);
                     return root;
                 }
                 catch
@@ -113,6 +114,21 @@ namespace Rsolve.Core
             }
             _failed = true;
             return null;
+        }
+
+        /// <summary>Supprime les dossiers laissés par les anciennes versions (ceux encore utilisés sont ignorés).</summary>
+        static void CleanOld(string current)
+        {
+            try
+            {
+                var parent = Path.GetDirectoryName(current);
+                foreach (var dir in Directory.GetDirectories(parent))
+                {
+                    if (string.Equals(dir, current, StringComparison.OrdinalIgnoreCase)) continue;
+                    try { Directory.Delete(dir, true); } catch { }
+                }
+            }
+            catch { }
         }
 
         /// <summary>Architecture du processus : win-x64, win-x86 ou win-arm64.</summary>

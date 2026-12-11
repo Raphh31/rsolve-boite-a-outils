@@ -58,6 +58,8 @@ namespace Rsolve.Disks
         public HealthLevel Level = HealthLevel.Unknown;
         public List<string> Problems = new List<string>();
         public List<string> Advice = new List<string>();
+        /// <summary>Alerte si le firmware est connu pour un défaut grave (vide sinon).</summary>
+        public string FirmwareWarning = "";
 
         public List<VolumeInfo> Volumes = new List<VolumeInfo>();
 
@@ -92,6 +94,7 @@ namespace Rsolve.Disks
                 try { ReadReliability(d); } catch { }
                 try { ReadVolumes(d); } catch { }
                 HealthEvaluator.Evaluate(d);
+                try { FirmwareAdvisor.Apply(d); } catch { }
                 log?.Invoke("Disque " + d.Number + " : " + d.Title + " · santé " + (d.Level == HealthLevel.Unknown ? "inconnue" : d.Health + " %"));
             }
             return disks.OrderBy(d => d.Number).ToList();
