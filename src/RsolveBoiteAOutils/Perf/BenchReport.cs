@@ -91,7 +91,12 @@ namespace Rsolve.Perf
 
             // Plafond d'images (V-Sync, limiteur, FreeSync avec limite)
             int[] caps = { 30, 60, 75, 90, 100, 120, 144, 165, 170, 180, 240, 280, 360 };
-            var cap = caps.FirstOrDefault(c => Math.Abs(r.AvgFps - c) / c < 0.02 && r.FpsPerSecond.Count > 3 && r.FpsPerSecond.Max() < c * 1.04);
+            // Plafond = FPS moyen collé à une valeur typique ET très stable seconde après seconde
+            double perSecMean = r.FpsPerSecond.Count > 0 ? r.FpsPerSecond.Average() : 0;
+            double perSecDev = r.FpsPerSecond.Count > 1 ? Math.Sqrt(r.FpsPerSecond.Sum(f => (f - perSecMean) * (f - perSecMean)) / r.FpsPerSecond.Count) : double.MaxValue;
+            var cap = caps.FirstOrDefault(c => Math.Abs(r.AvgFps - c) / c < 0.02 && r.FpsPerSecond.Count > 3
+                                               && r.FpsPerSecond.Max() < c * 1.04 && perSecDev < perSecMean * 0.03
+                                               && !(r.Sensors.Count > 0 && r.Sensors.Where(s => s.GpuLoad.HasValue).Select(s => (double)s.GpuLoad.Value).DefaultIfEmpty(0).Average() >= 97));
 
             if (cap > 0)
                 v.Add(("info", "Les FPS sont plafonnés autour de " + cap + " (V-Sync, limiteur d'images ou réglage du jeu). Pour mesurer la vraie puissance, enlève la limite le temps du test."));

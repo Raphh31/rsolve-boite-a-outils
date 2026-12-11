@@ -1,0 +1,33 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    Tests de la logique pure de la Boîte à outils (calculs, règles, textes), compilés en .NET 8
+    pour tourner partout, y compris dans la compilation automatique de GitHub.
+    Lancer : dotnet run, depuis le dossier tests/Logique
+  -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net8.0</TargetFramework>
+    <Nullable>disable</Nullable>
+    <LangVersion>12.0</LangVersion>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <NoWarn>$(NoWarn);CA1416;SYSLIB0003;CS0414</NoWarn>
+    <InvariantGlobalization>false</InvariantGlobalization>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Compile Include="..\..\src\RsolveBoiteAOutils\Core\Fmt.cs" Link="Src\Fmt.cs" />
+    <Compile Include="..\..\src\RsolveBoiteAOutils\Core\Env.cs" Link="Src\Env.cs" />
+    <Compile Include="..\..\src\RsolveBoiteAOutils\Disks\DiskModels.cs" Link="Src\DiskModels.cs" />
+    <Compile Include="..\..\src\RsolveBoiteAOutils\Disks\Smart.cs" Link="Src\Smart.cs" />
+    <Compile Include="..\..\src\RsolveBoiteAOutils\Disks\Native.cs" Link="Src\Native.cs" />
+    <Compile Include="..\..\src\RsolveBoiteAOutils\Disks\HealthEvaluator.cs" Link="Src\HealthEvaluator.cs" />
+    <Compile Include="..\..\src\RsolveBoiteAOutils\Disks\FirmwareAdvisor.cs" Link="Src\FirmwareAdvisor.cs" />
+    <Compile Include="..\..\src\RsolveBoiteAOutils\Disks\SpeedTest.cs" Link="Src\SpeedTest.cs" />
+    <Compile Include="..\..\src\RsolveBoiteAOutils\Perf\SensorModels.cs" Link="Src\SensorModels.cs" />
+    <Compile Include="..\..\src\RsolveBoiteAOutils\Perf\BenchAnalyzer.cs" Link="Src\BenchAnalyzer.cs" />
+    <Compile Include="..\..\src\RsolveBoiteAOutils\Perf\Overlay.cs" Link="Src\Overlay.cs" />
+    <Compile Include="..\..\src\RsolveBoiteAOutils\Perf\BenchReport.cs" Link="Src\BenchReport.cs" />
+  </ItemGroup>
+
+</Project>

@@ -18,6 +18,9 @@ jobs:
         with:
           dotnet-version: '8.0.x'
 
+      - name: Tests de la logique (calculs, règles, textes)
+        run: dotnet run --project tests/Logique/Logique.csproj -c Release
+
       - name: Compiler
         run: dotnet build src/RsolveBoiteAOutils/RsolveBoiteAOutils.csproj -c Release -nologo -p:Version=1.0.${{ github.run_number }}
 
