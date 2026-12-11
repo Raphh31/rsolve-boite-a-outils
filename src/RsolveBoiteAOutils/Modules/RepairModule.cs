@@ -119,7 +119,7 @@ namespace Rsolve.Modules
                 }
                 catch (Exception ex) { Write("Impossible de renommer " + dir + " : " + ex.Message); }
             }
-            foreach (var s in services.Reverse()) { Write("Démarrage de " + s); await Runner.RunAsync(Runner.Sys("net.exe"), "start " + s, Write); }
+            foreach (var s in Enumerable.Reverse(services)) { Write("Démarrage de " + s); await Runner.RunAsync(Runner.Sys("net.exe"), "start " + s, Write); }
             Done(0, "Windows Update réinitialisé. Relance une recherche de mises à jour.");
         }
 
