@@ -42,9 +42,16 @@ namespace Rsolve.Core
                 {
                     if (Loaded.TryGetValue(name, out var done)) return done;
                     var dir = Extract();
-                    if (dir == null) return null;
-                    var path = Path.Combine(dir, name + ".dll");
-                    if (!File.Exists(path)) return null;
+                    var path = dir == null ? null : Path.Combine(dir, name + ".dll");
+                    if (path == null || !File.Exists(path))
+                    {
+                        // Assembly du framework demandée dans une autre version (ex. System.Management) :
+                        // on rend celle qui est déjà chargée
+                        foreach (var a in AppDomain.CurrentDomain.GetAssemblies())
+                            if (string.Equals(a.GetName().Name, name, StringComparison.OrdinalIgnoreCase)) return a;
+                        if (name == "System.Management") return typeof(System.Management.ManagementObject).Assembly;
+                        return null;
+                    }
                     var asm = Assembly.LoadFrom(path);
                     Loaded[name] = asm;
                     return asm;
@@ -63,8 +70,9 @@ namespace Rsolve.Core
             var names = me.GetManifestResourceNames().Where(n => n.StartsWith(Prefix, StringComparison.Ordinal)).ToArray();
             if (names.Length == 0) { _failed = true; return null; }
 
-            // Un dossier par version de l'exe : deux versions différentes ne se marchent pas dessus
-            var stamp = me.GetName().Version.ToString();
+            // Un dossier par version de l'exe et par architecture : deux versions ne se marchent pas dessus
+            var rid = Rid();
+            var stamp = me.GetName().Version + "-" + rid;
             var roots = new List<string>();
             try { roots.Add(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "Rsolve", "lib", stamp)); } catch { }
             try { roots.Add(Path.Combine(Path.GetTempPath(), "Rsolve", "lib", stamp)); } catch { }
@@ -76,6 +84,14 @@ namespace Rsolve.Core
                     Directory.CreateDirectory(root);
                     foreach (var n in names)
                     {
+                        // « lib.win-x64.X.dll » : version propre à un processeur, extraite seulement pour le bon
+                        var fileName = n.Substring(Prefix.Length);
+                        if (fileName.StartsWith("win-", StringComparison.Ordinal))
+                        {
+                            var dot = fileName.IndexOf('.');
+                            if (dot < 0 || fileName.Substring(0, dot) != rid) continue;
+                            fileName = fileName.Substring(dot + 1);
+                        }
                         byte[] data;
                         using (var s = me.GetManifestResourceStream(n))
                         using (var ms = new MemoryStream())
@@ -83,7 +99,7 @@ namespace Rsolve.Core
                             s.CopyTo(ms);
                             data = ms.ToArray();
                         }
-                        var file = Path.Combine(root, n.Substring(Prefix.Length));
+                        var file = Path.Combine(root, fileName);
                         if (!SameContent(file, data)) File.WriteAllBytes(file, data);
                         if (!SameContent(file, data)) throw new IOException("Fichier modifié : " + file);
                     }
@@ -97,6 +113,22 @@ namespace Rsolve.Core
             }
             _failed = true;
             return null;
+        }
+
+        /// <summary>Architecture du processus : win-x64, win-x86 ou win-arm64.</summary>
+        public static string Rid()
+        {
+            try
+            {
+                switch (System.Runtime.InteropServices.RuntimeInformation.ProcessArchitecture)
+                {
+                    case System.Runtime.InteropServices.Architecture.Arm64: return "win-arm64";
+                    case System.Runtime.InteropServices.Architecture.X86: return "win-x86";
+                    case System.Runtime.InteropServices.Architecture.X64: return "win-x64";
+                }
+            }
+            catch { }
+            return Environment.Is64BitProcess ? "win-x64" : "win-x86";
         }
 
         static bool SameContent(string file, byte[] data)

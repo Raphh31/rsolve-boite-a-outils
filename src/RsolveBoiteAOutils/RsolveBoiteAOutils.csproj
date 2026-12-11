@@ -46,6 +46,8 @@
   <!--
     Un seul exe : les DLL des paquets NuGet sont intégrées comme ressources « lib.* »,
     puis extraites et chargées au premier besoin (voir Core/EmbeddedLibs.cs).
+    LibreHardwareMonitorLib n'existe qu'en versions par processeur (runtimes\win-x64, win-x86, win-arm64) :
+    on intègre les trois et l'appli prend la bonne au lancement.
   -->
   <Target Name="RsolveEmbedLibs" AfterTargets="ResolveAssemblyReferences">
     <ItemGroup>
@@ -54,7 +56,23 @@
         <WithCulture>false</WithCulture>
         <Type>Non-Resx</Type>
       </EmbeddedResource>
+      <EmbeddedResource Include="@(ReferenceCopyLocalPaths)" Condition="'%(ReferenceCopyLocalPaths.Extension)' == '.dll' And $([System.String]::Copy('%(ReferenceCopyLocalPaths.DestinationSubDirectory)').StartsWith('runtimes\win-x64\'))">
+        <LogicalName>lib.win-x64.%(ReferenceCopyLocalPaths.Filename)%(ReferenceCopyLocalPaths.Extension)</LogicalName>
+        <WithCulture>false</WithCulture>
+        <Type>Non-Resx</Type>
+      </EmbeddedResource>
+      <EmbeddedResource Include="@(ReferenceCopyLocalPaths)" Condition="'%(ReferenceCopyLocalPaths.Extension)' == '.dll' And $([System.String]::Copy('%(ReferenceCopyLocalPaths.DestinationSubDirectory)').StartsWith('runtimes\win-x86\'))">
+        <LogicalName>lib.win-x86.%(ReferenceCopyLocalPaths.Filename)%(ReferenceCopyLocalPaths.Extension)</LogicalName>
+        <WithCulture>false</WithCulture>
+        <Type>Non-Resx</Type>
+      </EmbeddedResource>
+      <EmbeddedResource Include="@(ReferenceCopyLocalPaths)" Condition="'%(ReferenceCopyLocalPaths.Extension)' == '.dll' And $([System.String]::Copy('%(ReferenceCopyLocalPaths.DestinationSubDirectory)').StartsWith('runtimes\win-arm64\'))">
+        <LogicalName>lib.win-arm64.%(ReferenceCopyLocalPaths.Filename)%(ReferenceCopyLocalPaths.Extension)</LogicalName>
+        <WithCulture>false</WithCulture>
+        <Type>Non-Resx</Type>
+      </EmbeddedResource>
     </ItemGroup>
+    <Message Importance="high" Text="DLL intégrée : %(EmbeddedResource.LogicalName)" Condition="$([System.String]::Copy('%(EmbeddedResource.LogicalName)').StartsWith('lib.'))" />
   </Target>
 
 </Project>

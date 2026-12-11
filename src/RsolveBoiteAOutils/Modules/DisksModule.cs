@@ -133,7 +133,10 @@ namespace Rsolve.Modules
             header.Controls.Add(top);
             var surface = new RButton("Test de surface (lecture seule)");
             surface.Click += (s, e) => { using (var f = new SurfaceTestForm(d)) f.ShowDialog(FindForm()); };
-            header.Controls.Add(Ui.Row(surface));
+            var speed = new RButton("Test de vitesse");
+            speed.Enabled = d.Volumes.Any(v => !string.IsNullOrEmpty(v.Letter));
+            speed.Click += (s, e) => { using (var f = new SpeedTestForm(d)) f.ShowDialog(FindForm()); };
+            header.Controls.Add(Ui.Row(surface, speed));
             _detail.Add(header);
 
             // Diagnostic en clair
