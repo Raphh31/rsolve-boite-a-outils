@@ -21,6 +21,7 @@
     <Company>Rsolve</Company>
     <Authors>Rsolve</Authors>
     <Copyright>© 2026 Rsolve</Copyright>
+    <LhmVersion>0.9.6</LhmVersion>
   </PropertyGroup>
 
   <ItemGroup>
@@ -40,7 +41,7 @@
   <ItemGroup>
     <PackageReference Include="Microsoft.NETFramework.ReferenceAssemblies" Version="1.0.3" PrivateAssets="all" />
     <!-- Capteurs (températures, fréquences, charge) : LibreHardwareMonitor, licence MPL-2.0, version qui passe par PawnIO (plus de WinRing0) -->
-    <PackageReference Include="LibreHardwareMonitorLib" Version="0.9.6" />
+    <PackageReference Include="LibreHardwareMonitorLib" Version="$(LhmVersion)" />
   </ItemGroup>
 
   <!--
@@ -50,29 +51,37 @@
     on intègre les trois et l'appli prend la bonne au lancement.
   -->
   <Target Name="RsolveEmbedLibs" AfterTargets="ResolveAssemblyReferences">
+    <PropertyGroup>
+      <_LhmRoot>$(NuGetPackageRoot)librehardwaremonitorlib\$(LhmVersion)\</_LhmRoot>
+    </PropertyGroup>
     <ItemGroup>
-      <EmbeddedResource Include="@(ReferenceCopyLocalPaths)" Condition="'%(ReferenceCopyLocalPaths.Extension)' == '.dll' And '%(ReferenceCopyLocalPaths.DestinationSubDirectory)' == ''">
+      <!-- Dépendances communes (DiskInfoToolkit, HidSharp, System.Memory…) -->
+      <EmbeddedResource Include="@(ReferenceCopyLocalPaths)" Condition="'%(ReferenceCopyLocalPaths.Extension)' == '.dll' And '%(ReferenceCopyLocalPaths.DestinationSubDirectory)' == '' And '%(ReferenceCopyLocalPaths.Filename)' != 'LibreHardwareMonitorLib'">
         <LogicalName>lib.%(ReferenceCopyLocalPaths.Filename)%(ReferenceCopyLocalPaths.Extension)</LogicalName>
         <WithCulture>false</WithCulture>
         <Type>Non-Resx</Type>
       </EmbeddedResource>
-      <EmbeddedResource Include="@(ReferenceCopyLocalPaths)" Condition="'%(ReferenceCopyLocalPaths.Extension)' == '.dll' And $([System.String]::Copy('%(ReferenceCopyLocalPaths.DestinationSubDirectory)').StartsWith('runtimes\win-x64\'))">
-        <LogicalName>lib.win-x64.%(ReferenceCopyLocalPaths.Filename)%(ReferenceCopyLocalPaths.Extension)</LogicalName>
+      <!-- LibreHardwareMonitorLib : une version par processeur, prise directement dans le paquet -->
+      <_LhmAll Include="$(_LhmRoot)**\*.dll" />
+      <EmbeddedResource Include="$(_LhmRoot)runtimes\win-x64\lib\net472\LibreHardwareMonitorLib.dll" Condition="Exists('$(_LhmRoot)runtimes\win-x64\lib\net472\LibreHardwareMonitorLib.dll')">
+        <LogicalName>lib.win-x64.LibreHardwareMonitorLib.dll</LogicalName>
         <WithCulture>false</WithCulture>
         <Type>Non-Resx</Type>
       </EmbeddedResource>
-      <EmbeddedResource Include="@(ReferenceCopyLocalPaths)" Condition="'%(ReferenceCopyLocalPaths.Extension)' == '.dll' And $([System.String]::Copy('%(ReferenceCopyLocalPaths.DestinationSubDirectory)').StartsWith('runtimes\win-x86\'))">
-        <LogicalName>lib.win-x86.%(ReferenceCopyLocalPaths.Filename)%(ReferenceCopyLocalPaths.Extension)</LogicalName>
+      <EmbeddedResource Include="$(_LhmRoot)runtimes\win-x86\lib\net472\LibreHardwareMonitorLib.dll" Condition="Exists('$(_LhmRoot)runtimes\win-x86\lib\net472\LibreHardwareMonitorLib.dll')">
+        <LogicalName>lib.win-x86.LibreHardwareMonitorLib.dll</LogicalName>
         <WithCulture>false</WithCulture>
         <Type>Non-Resx</Type>
       </EmbeddedResource>
-      <EmbeddedResource Include="@(ReferenceCopyLocalPaths)" Condition="'%(ReferenceCopyLocalPaths.Extension)' == '.dll' And $([System.String]::Copy('%(ReferenceCopyLocalPaths.DestinationSubDirectory)').StartsWith('runtimes\win-arm64\'))">
-        <LogicalName>lib.win-arm64.%(ReferenceCopyLocalPaths.Filename)%(ReferenceCopyLocalPaths.Extension)</LogicalName>
+      <EmbeddedResource Include="$(_LhmRoot)runtimes\win-arm64\lib\net472\LibreHardwareMonitorLib.dll" Condition="Exists('$(_LhmRoot)runtimes\win-arm64\lib\net472\LibreHardwareMonitorLib.dll')">
+        <LogicalName>lib.win-arm64.LibreHardwareMonitorLib.dll</LogicalName>
         <WithCulture>false</WithCulture>
         <Type>Non-Resx</Type>
       </EmbeddedResource>
     </ItemGroup>
+    <Message Importance="high" Text="Paquet LHM : %(_LhmAll.Identity)" />
     <Message Importance="high" Text="DLL intégrée : %(EmbeddedResource.LogicalName)" Condition="$([System.String]::Copy('%(EmbeddedResource.LogicalName)').StartsWith('lib.'))" />
+    <Error Condition="!Exists('$(_LhmRoot)runtimes\win-x64\lib\net472\LibreHardwareMonitorLib.dll')" Text="LibreHardwareMonitorLib x64 introuvable dans $(_LhmRoot) : les capteurs ne marcheraient pas." />
   </Target>
 
 </Project>
