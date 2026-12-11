@@ -254,8 +254,7 @@ namespace Rsolve.Modules
         async Task RestoreBackupAsync()
         {
             if (_backupGrid.SelectedRows.Count == 0 || !(_backupGrid.SelectedRows[0].Tag is BackupEntry b)) { Status("Choisis d'abord une sauvegarde dans la liste", ""); return; }
-            if (!Dialogs.Confirm(FindForm(), "Installer les " + b.InfCount + " pilote(s) de la sauvegarde « " + b.Name + " » ?
-Windows choisit pour chaque périphérique le meilleur pilote disponible.")) return;
+            if (!Dialogs.Confirm(FindForm(), "Installer les " + b.InfCount + " pilote(s) de la sauvegarde « " + b.Name + " » ?\nWindows choisit pour chaque périphérique le meilleur pilote disponible.")) return;
             Status("Restauration des pilotes…", b.Name);
             _busyBar.Visible = true;
             try
