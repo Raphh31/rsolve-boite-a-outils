@@ -313,7 +313,7 @@ namespace Rsolve.Modules
                 // Températures au repos (le bilan tourne PC au calme)
                 try
                 {
-                    for (int i = 0; i < 40 && Perf.HardwareMonitor.Last == null && !Perf.HardwareMonitor.Failed; i++) System.Threading.Thread.Sleep(250);
+                    for (int i = 0; i < 24 && Perf.HardwareMonitor.Last == null && !Perf.HardwareMonitor.Failed; i++) System.Threading.Thread.Sleep(250);
                     var k = Perf.HardwareMonitor.Last?.Key;
                     if (k != null && (k.CpuTemp.HasValue || k.GpuTemp.HasValue))
                     {
