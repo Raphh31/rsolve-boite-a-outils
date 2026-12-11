@@ -65,13 +65,18 @@ namespace Rsolve.Modules
             var b = new RButton(button, true);
             b.Click += async (s, e) =>
             {
-                if (_busy) { MessageBox.Show("Une réparation est déjà en cours.", "Rsolve"); return; }
-                if (confirm != null && MessageBox.Show(confirm, "Rsolve", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
+                if (_busy) { MessageBox.Show(FindForm(), "Une réparation est déjà en cours.", "Rsolve"); return; }
+                if (confirm != null && MessageBox.Show(FindForm(), confirm, "Rsolve", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
                 _busy = true;
                 _console.Clear();
                 _state.Text = title + " en cours…";
                 _state.ForeColor = Theme.Accent;
-                try { await action(); }
+                try
+                {
+                    await action();
+                    if (!_state.Text.StartsWith("Annulé"))
+                        InterventionLog.Add("Réparation", _lastOk ? Disks.HealthLevel.Good : Disks.HealthLevel.Caution, title + " : " + _state.Text);
+                }
                 finally
                 {
                     _busy = false;
@@ -89,8 +94,11 @@ namespace Rsolve.Modules
             });
         }
 
+        bool _lastOk;
+
         void Done(int code, string ok = "Terminé", string fail = "Terminé avec des erreurs")
         {
+            _lastOk = code == 0;
             Safe(() =>
             {
                 _state.Text = (code == 0 ? ok : fail + " (code " + code + ")");

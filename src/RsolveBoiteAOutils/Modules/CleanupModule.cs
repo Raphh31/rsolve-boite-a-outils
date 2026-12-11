@@ -7,6 +7,7 @@ using System.Runtime.InteropServices;
 using System.Threading.Tasks;
 using System.Windows.Forms;
 using Rsolve.Core;
+using Rsolve.Disks;
 using Rsolve.UI;
 
 namespace Rsolve.Modules
@@ -165,6 +166,7 @@ namespace Rsolve.Modules
                 _console.AppendText(target.Name + " : " + Fmt.Size(f, false) + " libérés" + Environment.NewLine);
             }
             _console.AppendText("Total : " + Fmt.Size(freed, false) + " libérés." + Environment.NewLine);
+            if (freed > 0) InterventionLog.Add("Nettoyage", HealthLevel.Good, Fmt.Size(freed, false) + " libérés (" + string.Join(", ", selected.Select(x => x.Name.ToLowerInvariant())) + ").");
             await MeasureAsync();
         }
 

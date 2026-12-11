@@ -119,6 +119,7 @@ namespace Rsolve.Disks
                     line => BeginInvoke((Action)(() => ShowLine(line))), token));
                 var (level, text) = SpeedTest.Verdict(_disk, _lines);
                 _verdict.Text = text;
+                InterventionLog.Add("Test de vitesse", level, _disk.Title + " : " + MB(_lines[0].ReadMBps) + " en lecture, " + MB(_lines[0].WriteMBps) + " en écriture (séquentiel). " + text);
                 _verdict.ForeColor = Ui.LevelColor(level) == Theme.Muted ? Theme.Text : Ui.LevelColor(level);
                 _status.Text = "Test terminé, fichier temporaire supprimé.";
                 _copy.Enabled = true;

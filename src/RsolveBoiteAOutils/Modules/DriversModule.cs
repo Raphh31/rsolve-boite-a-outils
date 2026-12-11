@@ -364,6 +364,9 @@ namespace Rsolve.Modules
                     FillGrid();
                 }
                 Status("Installation terminée", ok + "/" + selected.Count + " installé(s)" + (reboot ? " · redémarrage nécessaire" : ""));
+                if (ok > 0)
+                    Rsolve.Core.InterventionLog.Add("Pilotes", ok == selected.Count ? Rsolve.Disks.HealthLevel.Good : Rsolve.Disks.HealthLevel.Caution,
+                        ok + " pilote(s) mis à jour : " + string.Join(", ", selected.Where(u => u.IsDone).Select(u => u.DisplayName)) + (reboot ? " (redémarrage nécessaire)." : "."));
                 FillHistory();
                 FillBackups();
             }

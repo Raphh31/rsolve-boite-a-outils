@@ -36,6 +36,7 @@ namespace Rsolve.Modules
         readonly TextBox _client = Ui.Input();
         readonly TextBox _notes = new TextBox { Multiline = true, Height = 110, BackColor = Theme.Surface2, ForeColor = Theme.Text, BorderStyle = BorderStyle.FixedSingle, Font = Theme.Body, ScrollBars = ScrollBars.Vertical };
         List<Check> _checks = new List<Check>();
+        readonly VStack _session = new VStack { BackColor = Theme.Surface };
         string _pcLine = "";
 
         public override string Title => "Bilan";
@@ -48,6 +49,13 @@ namespace Rsolve.Modules
             _page.Add(Ui.Row(_run));
             _page.Add(_headline);
             _page.Add(_results);
+
+            var session = new Card("Tests et opérations de la séance",
+                "Rempli tout seul au fil de l'intervention (tests de surface, de vitesse, de chauffe, benchmark, pilotes, nettoyage, réparations, sauvegarde) et repris dans le rapport.");
+            session.Controls.Add(_session);
+            _page.Add(session);
+            InterventionLog.Changed += () => Safe(RefreshSession);
+            RefreshSession();
 
             var report = new Card("Rapport d'intervention",
                 "Un compte rendu propre à donner au client : état du PC, ce qui a été fait, tes conseils. Avec le logo Rsolve.");
@@ -73,6 +81,22 @@ namespace Rsolve.Modules
             _checks = await Task.Run(() => Collect(out _pcLine));
             ShowResults();
             _run.Enabled = true;
+        }
+
+        void RefreshSession()
+        {
+            _session.SuspendLayout();
+            _session.Controls.Clear();
+            var items = InterventionLog.All();
+            if (items.Count == 0) _session.Controls.Add(Ui.Muted("Rien pour l'instant."));
+            foreach (var e in items)
+            {
+                var color = Ui.LevelColor(e.Level);
+                var row = Ui.Row(new Pill(e.Time.ToString("HH:mm"), color, Pill.SoftOf(color)), Ui.Label(e.Area, Theme.Bold));
+                _session.Controls.Add(row);
+                _session.Controls.Add(Ui.Label(e.Text, Theme.Body, Theme.Text, true));
+            }
+            _session.ResumeLayout();
         }
 
         void ShowResults()
@@ -105,6 +129,8 @@ namespace Rsolve.Modules
         {
             var list = new List<Check>();
             pcLine = Environment.MachineName;
+            // Les capteurs démarrent tout de suite : ils ont le temps de s'initialiser pendant le reste du bilan
+            if (!Env.IsWinPE) { try { Perf.HardwareMonitor.Start(); } catch { } }
 
             // Identité
             try
@@ -144,7 +170,9 @@ namespace Rsolve.Modules
                 {
                     var txt = d.Title + " (" + d.Kind + ", " + Fmt.Size(d.Size) + ") : " + (d.Level == HealthLevel.Unknown ? "santé inconnue" : "santé " + d.Health + " %")
                               + (d.TemperatureC.HasValue ? ", " + d.TemperatureC + " °C" : "");
-                    list.Add(C("Disque", d.Level, txt, d.Problems.FirstOrDefault() ?? (d.Level == HealthLevel.Bad ? "Sauvegarder les données et remplacer le disque." : "")));
+                    var advice = d.FirmwareWarning.Length > 0 ? d.FirmwareWarning + " " + d.Advice.FirstOrDefault()
+                        : d.Problems.FirstOrDefault() ?? (d.Level == HealthLevel.Bad ? "Sauvegarder les données et remplacer le disque." : "");
+                    list.Add(C("Disque", d.Level, txt, advice));
                 }
             }
             catch (Exception ex) { list.Add(C("Disque", HealthLevel.Unknown, "Lecture impossible : " + ex.Message)); }
@@ -179,7 +207,6 @@ namespace Rsolve.Modules
                 try
                 {
                     var avs = Wmi.Query("SELECT displayName, productState FROM AntiVirusProduct", @"root\SecurityCenter2");
-                    if (avs.Count == 0) list.Add(C("Antivirus", HealthLevel.Bad, "Aucun antivirus détecté.", "Réactiver Microsoft Defender."));
                     foreach (var av in avs)
                     {
                         var state = Wmi.Long(av, "productState") ?? 0;
@@ -191,7 +218,7 @@ namespace Rsolve.Modules
                             : C("Antivirus", HealthLevel.Caution, name + " actif mais pas à jour.", "Mettre à jour les signatures (module Système)."));
                     }
                     if (!avs.Any(a => (((Wmi.Long(a, "productState") ?? 0) >> 12) & 0xF) == 1))
-                        list.Add(C("Antivirus", HealthLevel.Bad, "Aucun antivirus actif.", "Réactiver Microsoft Defender dans Sécurité Windows."));
+                        list.Add(C("Antivirus", HealthLevel.Bad, avs.Count == 0 ? "Aucun antivirus détecté." : "Aucun antivirus actif.", "Réactiver Microsoft Defender dans Sécurité Windows."));
                 }
                 catch { }
 
@@ -268,6 +295,39 @@ namespace Rsolve.Modules
             }
             catch { }
 
+            if (!Env.IsWinPE)
+            {
+                try { var w = WindowsSupport(); if (w != null) list.Add(w); } catch { }
+
+                // Périphériques sans pilote ou en erreur
+                try
+                {
+                    var missing = RsolvePilotes.Services.MissingDeviceService.GetMissing();
+                    if (missing.Count > 0)
+                        list.Add(C("Pilotes", HealthLevel.Caution, missing.Count + " périphérique(s) sans pilote ou en erreur : " + string.Join(", ", missing.Take(3).Select(m => m.Name)) + (missing.Count > 3 ? "…" : "") + ".",
+                            "Module Pilotes : analyse et installation depuis Windows Update et le Catalogue Microsoft."));
+                    else list.Add(C("Pilotes", HealthLevel.Good, "Tous les périphériques ont un pilote qui fonctionne."));
+                }
+                catch { }
+
+                // Températures au repos (le bilan tourne PC au calme)
+                try
+                {
+                    for (int i = 0; i < 40 && Perf.HardwareMonitor.Last == null && !Perf.HardwareMonitor.Failed; i++) System.Threading.Thread.Sleep(250);
+                    var k = Perf.HardwareMonitor.Last?.Key;
+                    if (k != null && (k.CpuTemp.HasValue || k.GpuTemp.HasValue))
+                    {
+                        var hot = k.CpuTemp >= 80 || k.GpuTemp >= 80;
+                        var warm = k.CpuTemp >= 65 || k.GpuTemp >= 65;
+                        var t = (k.CpuTemp.HasValue ? "processeur " + k.CpuTemp.Value.ToString("0") + " °C" : "") + (k.CpuTemp.HasValue && k.GpuTemp.HasValue ? ", " : "")
+                                + (k.GpuTemp.HasValue ? "carte graphique " + k.GpuTemp.Value.ToString("0") + " °C" : "");
+                        list.Add(C("Températures au repos", hot ? HealthLevel.Bad : warm ? HealthLevel.Caution : HealthLevel.Good, t + ".",
+                            hot || warm ? "Chaud pour un PC au calme : dépoussiérer, vérifier les ventilateurs, puis le Test de chauffe du module Performances." : ""));
+                    }
+                }
+                catch { }
+            }
+
             // Batterie
             try
             {
@@ -288,6 +348,44 @@ namespace Rsolve.Modules
             catch { }
 
             return list;
+        }
+
+        /// <summary>
+        /// Version de Windows encore mise à jour par Microsoft ? Dates des éditions grand public (Famille, Pro).
+        /// Sources : cycle de vie Microsoft (Windows 11 24H2 Famille/Pro arrêté le 13 octobre 2026, 25H2 jusqu'au
+        /// 12 octobre 2027, 26H2 jusqu'au 10 octobre 2028 ; Windows 10 arrêté le 14 octobre 2025, ESU gratuites
+        /// pour les particuliers jusqu'en octobre 2027).
+        /// </summary>
+        static Check WindowsSupport()
+        {
+            using (var k = Registry.LocalMachine.OpenSubKey(@"SOFTWARE\Microsoft\Windows NT\CurrentVersion"))
+            {
+                if (k == null) return null;
+                int.TryParse(k.GetValue("CurrentBuild") as string ?? "", out var build);
+                var display = k.GetValue("DisplayVersion") as string ?? "";
+                var edition = k.GetValue("EditionID") as string ?? "";
+                var now = DateTime.Now;
+                if (build > 0 && build < 22000)
+                    return C("Version de Windows", HealthLevel.Caution, "Windows 10 n'est plus mis à jour par Microsoft depuis le 14 octobre 2025 (sauf inscription aux mises à jour de sécurité étendues, ESU).",
+                        "Passer à Windows 11 si le PC est compatible (TPM 2.0, processeur récent), sinon activer l'ESU dans Windows Update.");
+                if (edition.IndexOf("Enterprise", StringComparison.OrdinalIgnoreCase) >= 0 || edition.IndexOf("Education", StringComparison.OrdinalIgnoreCase) >= 0)
+                    return C("Version de Windows", HealthLevel.Unknown, "Windows 11 " + display + " (" + edition + ") : les dates de fin de support des éditions Entreprise sont plus longues, à vérifier côté entreprise.");
+                var ends = new Dictionary<string, DateTime>(StringComparer.OrdinalIgnoreCase)
+                {
+                    { "21H2", new DateTime(2023, 10, 10) }, { "22H2", new DateTime(2024, 10, 8) }, { "23H2", new DateTime(2025, 11, 11) },
+                    { "24H2", new DateTime(2026, 10, 13) }, { "25H2", new DateTime(2027, 10, 12) }, { "26H2", new DateTime(2028, 10, 10) },
+                };
+                if (!ends.TryGetValue(display, out var end))
+                    return C("Version de Windows", HealthLevel.Good, "Windows 11 " + display + " (build " + build + ").");
+                var fr = System.Globalization.CultureInfo.GetCultureInfo("fr-FR");
+                if (now > end)
+                    return C("Version de Windows", HealthLevel.Bad, "Windows 11 " + display + " ne reçoit plus de mises à jour de sécurité depuis le " + end.ToString("d MMMM yyyy", fr) + ".",
+                        "Installer la dernière version de Windows 11 depuis Windows Update (gratuit, sans perte de données).");
+                if ((end - now).TotalDays < 90)
+                    return C("Version de Windows", HealthLevel.Caution, "Windows 11 " + display + " : fin des mises à jour le " + end.ToString("d MMMM yyyy", fr) + ".",
+                        "Prévoir le passage à la version suivante depuis Windows Update.");
+                return C("Version de Windows", HealthLevel.Good, "Windows 11 " + display + ", mis à jour jusqu'au " + end.ToString("d MMMM yyyy", fr) + ".");
+            }
         }
 
         static bool KeyExists(string path)
@@ -333,6 +431,20 @@ ul{margin:0;padding-left:20px;font-size:14px;line-height:1.7} footer{margin-top:
                     sb.Append("<h2>Ce qui a été fait</h2><ul>");
                     foreach (var n in notes) sb.Append("<li>").Append(E(n.Trim().TrimStart('-', '•', '*').Trim())).Append("</li>");
                     sb.Append("</ul>");
+                }
+
+                var done = InterventionLog.All();
+                if (done.Count > 0)
+                {
+                    sb.Append("<h2>Tests et opérations réalisés</h2><table>");
+                    foreach (var e in done)
+                    {
+                        var cls = e.Level == HealthLevel.Good ? "good" : e.Level == HealthLevel.Caution ? "caution" : e.Level == HealthLevel.Bad ? "bad" : "info";
+                        var lbl = e.Level == HealthLevel.Good ? "OK" : e.Level == HealthLevel.Caution ? "À noter" : e.Level == HealthLevel.Bad ? "Problème" : "Info";
+                        sb.Append("<tr><td class=\"s\"><span class=\"b ").Append(cls).Append("\">").Append(lbl).Append("</span></td><td><b>").Append(E(e.Area))
+                          .Append("</b> <span class=\"sub\">").Append(e.Time.ToString("HH:mm")).Append("</span><br>").Append(E(e.Text)).Append("</td></tr>");
+                    }
+                    sb.Append("</table>");
                 }
 
                 sb.Append("<h2>État du PC</h2><table>");

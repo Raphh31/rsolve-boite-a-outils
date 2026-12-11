@@ -38,6 +38,7 @@ namespace Rsolve.Disks
         readonly Stopwatch _clock = new Stopwatch();
         bool _quickMode;
         string _summary = "";
+        bool _logged;
 
         public SurfaceTestForm(DiskInfo d)
         {
@@ -78,6 +79,12 @@ namespace Rsolve.Disks
         }
 
         void Start(bool quick)
+        {
+            _logged = false;
+            StartCore(quick);
+        }
+
+        void StartCore(bool quick)
         {
             _quickMode = quick;
             Array.Clear(_cells, 0, _cells.Length);
@@ -179,6 +186,12 @@ namespace Rsolve.Disks
                     _summary = "Surface en bon état : aucune zone illisible.";
                 sb.AppendLine();
                 sb.Append(_summary);
+                if (_done > 0 && !_logged)
+                {
+                    _logged = true;
+                    InterventionLog.Add("Test de surface", _counts[5] > 0 ? HealthLevel.Bad : (_counts[4] > 10 || _counts[3] > 200) ? HealthLevel.Caution : HealthLevel.Good,
+                        _disk.Title + " (" + (_quickMode ? "test rapide" : "test complet") + ", " + pct.ToString("0") + " % lu) : " + _summary);
+                }
             }
             _stats.Text = sb.ToString();
         }

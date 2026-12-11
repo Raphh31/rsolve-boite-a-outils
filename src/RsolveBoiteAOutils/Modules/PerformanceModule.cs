@@ -289,7 +289,7 @@ namespace Rsolve.Modules
             _bRtss.Enabled = true;
             if (RtssExe(true) == null)
             {
-                var text = code == 9009 || code == 1
+                var text = code == 9009
                     ? "winget est introuvable sur ce PC. La page officielle de RTSS (Guru3D) va s'ouvrir : télécharge-le uniquement là, il existe de faux sites."
                     : "L'installation automatique n'a pas abouti (code " + code + "). La page officielle de RTSS (Guru3D) va s'ouvrir.";
                 MessageBox.Show(FindForm(), text, "Rsolve", MessageBoxButtons.OK, MessageBoxIcon.Information);
@@ -740,6 +740,12 @@ namespace Rsolve.Modules
             if (target == null) { _benchStatus.Text = "Choisis d'abord le jeu à mesurer (lance-le puis clique sur Actualiser)."; return; }
 
             var pm = PresentMonTool.Find();
+            if (pm != null && !await Task.Run(() => PresentMonTool.IsTrusted(pm)))
+            {
+                // Exe modifié ou d'origine inconnue : on ne le lance pas, on en retélécharge un propre
+                try { File.Delete(pm); } catch { }
+                pm = null;
+            }
             if (pm == null)
             {
                 _benchStart.Enabled = false;
@@ -749,7 +755,7 @@ namespace Rsolve.Modules
                 }
                 catch (Exception ex)
                 {
-                    _benchStatus.Text = "Téléchargement de PresentMon impossible : " + ex.Message + ". Tu peux aussi déposer PresentMon-x.y.z-x64.exe dans le dossier Outils.";
+                    _benchStatus.Text = "Téléchargement de PresentMon impossible : " + ex.Message + ". Vérifie la connexion internet, ou dépose l'exe officiel (signé par Intel) PresentMon-x.y.z-x64.exe dans le dossier Outils.";
                     _benchStart.Enabled = true;
                     return;
                 }
@@ -873,6 +879,8 @@ namespace Rsolve.Modules
                 return;
             }
             _benchStatus.Text = "Mesure terminée : " + result.AvgFps.ToString("0", Fr) + " FPS de moyenne. Rapport enregistré dans Rapports\\Benchmarks.";
+            InterventionLog.Add("Benchmark", Disks.HealthLevel.Good, result.Game + " : " + result.AvgFps.ToString("0", Fr) + " FPS de moyenne, 1 % low " + result.Low1.ToString("0", Fr)
+                                                                  + " FPS, " + result.Stutters + " saccade(s) sur " + result.DurationSec.ToString("0", Fr) + " s.");
             ShowResult(result, report);
             LoadHistory();
             if (report != null) Runner.Open(report);
@@ -1044,6 +1052,11 @@ namespace Rsolve.Modules
             var (color, text) = StressVerdict(_stressSamples, why.StartsWith("Arrêt de sécurité"));
             _stressResult.Text = text;
             _stressResult.ForeColor = color;
+            if (_stressSamples.Count >= 15)
+            {
+                var level = color == Theme.Danger ? Disks.HealthLevel.Bad : color == Theme.Warning ? Disks.HealthLevel.Caution : color == Theme.Muted ? Disks.HealthLevel.Unknown : Disks.HealthLevel.Good;
+                InterventionLog.Add("Test de chauffe processeur", level, ((int)(DateTime.Now - _stressStart).TotalMinutes) + " min à 100 % : " + text.Replace(Environment.NewLine, " ").Trim());
+            }
         }
 
         static (Color, string) StressVerdict(List<KeyMetrics> s, bool safetyStop)

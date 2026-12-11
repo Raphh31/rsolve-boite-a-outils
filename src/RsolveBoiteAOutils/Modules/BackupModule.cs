@@ -7,6 +7,7 @@ using System.Threading.Tasks;
 using System.Windows.Forms;
 using Microsoft.Win32;
 using Rsolve.Core;
+using Rsolve.Disks;
 using Rsolve.UI;
 
 namespace Rsolve.Modules
@@ -272,6 +273,8 @@ namespace Rsolve.Modules
                     "en choisissant le dossier d'un utilisateur. Les réseaux Wi-Fi se réimportent avec :\r\n" +
                     "netsh wlan add profile filename=\"fichier.xml\"\r\n", new UTF8Encoding(true));
                 Log(errors == 0 ? "Sauvegarde terminée sans erreur : " + target : "Sauvegarde terminée avec " + errors + " avertissement(s) : " + target);
+                InterventionLog.Add("Sauvegarde des données", errors == 0 ? HealthLevel.Good : HealthLevel.Caution,
+                    "Données de " + string.Join(", ", profiles) + " sauvegardées dans " + target + (errors == 0 ? "." : " (" + errors + " avertissement(s), quelques fichiers en cours d'utilisation non copiés)."));
             }
             catch (Exception ex) { Log("Erreur : " + ex.Message); }
             finally
