@@ -17,6 +17,7 @@ Mise à jour intégrée : un bouton apparaît en bas du menu quand une nouvelle 
 | **Disques** | Santé façon Hard Disk Sentinel / CrystalDiskInfo : score, température, heures, données écrites, usure SSD, secteurs réalloués/instables, attributs SMART (SATA) et journal NVMe, partitions, rapport HTML. **Test de surface** en lecture seule (carte des temps de réponse, zones illisibles, test rapide) | Oui |
 | **Partitions** | Carte graphique des disques, changer la lettre, formater, agrandir, réduire, créer, supprimer, initialiser, effacer un disque, convertir le disque de Windows de MBR en GPT (mbr2gpt). Partitions de Windows protégées | Oui |
 | **Pilotes** | Moteur de Rsolve Pilotes : Windows Update, Catalogue Microsoft, pilotes manquants, carte graphique AMD/NVIDIA/Intel, carte mère, sauvegarde avant installation | Non |
+| **Performances** | Capteurs en direct (températures, charge, fréquences, conso, VRAM) avec courbes et enregistrement CSV. **Overlay en jeu** façon Afterburner via RTSS. **Benchmark** FPS / 1 % low / 0,1 % low / saccades avec PresentMon, rapport HTML et historique pour comparer. **Test de chauffe** du processeur avec avis sur le refroidissement. Liste de tous les capteurs | Non |
 | **Sauvegarde** | Données du client avant réinstallation : dossiers perso, OneDrive local, profils des navigateurs, Wi-Fi, liste des logiciels. Restauration dans le nouveau compte | Oui |
 | **Image et clonage** | Capture d'une partition en .wim et restauration (DISM + bcdboot), clonage disque à disque secteur par secteur | Oui (conseillé) |
 | **Plantages** | Écrans bleus (codes expliqués), arrêts brutaux, erreurs disque, matérielles (WHEA) et du pilote graphique, logiciels qui plantent, minidumps, pistes de résolution | Oui (journaux du Windows installé) |
@@ -51,10 +52,16 @@ Composants ajoutés : WMI, .NET, Scripting, PowerShell, StorageWMI, DismCmdlets,
 - **Complément** : compteurs de fiabilité de Windows (`MSFT_StorageReliabilityCounter`).
 - Boîtiers USB et cartes RAID ne transmettent souvent pas le SMART : l'appli le dit clairement.
 
+## Performances : comment ça marche
+
+- **Capteurs** : [LibreHardwareMonitor](https://github.com/LibreHardwareMonitor/LibreHardwareMonitor) 0.9.6, intégré dans l'exe. Carte graphique, mémoire et disques marchent tout de suite ; la température du processeur et les sondes de la carte mère demandent le pilote **PawnIO** (bouton dans le module : téléchargement officiel, signature vérifiée, installation silencieuse). Plus de WinRing0, que Windows Defender bloque.
+- **Overlay** : Rsolve écrit son texte dans la mémoire partagée de **RivaTuner Statistics Server** (protocole du SDK officiel), c'est RTSS qui dessine dans le jeu. Rien n'est injecté par Rsolve. Ctrl+Maj+F8 pour afficher / masquer.
+- **Benchmark** : [PresentMon](https://github.com/GameTechDev/PresentMon) d'Intel (MIT), téléchargé au premier usage dans `Outils`. Mesure par les événements de Windows (ETW), sans injection : aucun risque avec les anti-triche. Ctrl+Maj+F9 depuis le jeu pour démarrer / arrêter. Rapports dans `Rapports\Benchmarks`.
+- **1 % low** : FPS au 99e centile des temps d'image. FPS moyen = images / durée (pas la moyenne des FPS).
+
 ## À venir
 
 - Régénération des disques durs (réécriture des zones faibles, façon Hard Disk Sentinel)
-- Températures processeur et carte graphique (LibreHardwareMonitor + pilote PawnIO)
 - Fusion complète de Rsolve Pilotes (retour de version, ignorés, historique) dans le module Pilotes
 
-Charte graphique : `brand/DA-Rsolve.md`.
+Charte graphique : `brand/DA-Rsolve.md`. Licences des composants tiers : `THIRD-PARTY-NOTICES.md`.

@@ -13,7 +13,7 @@
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <PlatformTarget>AnyCPU</PlatformTarget>
     <Prefer32Bit>false</Prefer32Bit>
-    <AllowUnsafeBlocks>false</AllowUnsafeBlocks>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <Version>1.0.0</Version>
     <Product>Rsolve Boîte à outils</Product>
     <AssemblyTitle>Rsolve Boîte à outils</AssemblyTitle>
@@ -39,6 +39,22 @@
 
   <ItemGroup>
     <PackageReference Include="Microsoft.NETFramework.ReferenceAssemblies" Version="1.0.3" PrivateAssets="all" />
+    <!-- Capteurs (températures, fréquences, charge) : LibreHardwareMonitor, licence MPL-2.0, version qui passe par PawnIO (plus de WinRing0) -->
+    <PackageReference Include="LibreHardwareMonitorLib" Version="0.9.6" />
   </ItemGroup>
+
+  <!--
+    Un seul exe : les DLL des paquets NuGet sont intégrées comme ressources « lib.* »,
+    puis extraites et chargées au premier besoin (voir Core/EmbeddedLibs.cs).
+  -->
+  <Target Name="RsolveEmbedLibs" AfterTargets="ResolveAssemblyReferences">
+    <ItemGroup>
+      <EmbeddedResource Include="@(ReferenceCopyLocalPaths)" Condition="'%(ReferenceCopyLocalPaths.Extension)' == '.dll' And '%(ReferenceCopyLocalPaths.DestinationSubDirectory)' == ''">
+        <LogicalName>lib.%(ReferenceCopyLocalPaths.Filename)%(ReferenceCopyLocalPaths.Extension)</LogicalName>
+        <WithCulture>false</WithCulture>
+        <Type>Non-Resx</Type>
+      </EmbeddedResource>
+    </ItemGroup>
+  </Target>
 
 </Project>

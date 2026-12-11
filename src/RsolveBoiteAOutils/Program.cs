@@ -11,6 +11,8 @@ namespace Rsolve
         [STAThread]
         static void Main()
         {
+            // En premier : les DLL intégrées (capteurs) doivent pouvoir être trouvées avant tout le reste
+            EmbeddedLibs.Register();
             // Dans WinPE, les styles visuels font planter certaines applis WinForms : on les garde pour Windows
             if (!Env.IsWinPE) Application.EnableVisualStyles();
             Application.SetCompatibleTextRenderingDefault(false);
