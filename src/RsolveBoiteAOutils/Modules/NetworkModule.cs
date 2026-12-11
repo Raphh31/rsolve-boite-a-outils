@@ -41,7 +41,50 @@ namespace Rsolve.Modules
             ServicePointManager.SecurityProtocol |= (SecurityProtocolType)3072;
         }
 
-        public override void OnFirstShow() => LoadAdapters();
+        public override void OnFirstShow()
+        {
+            LoadAdapters();
+            var _ = LoadWifiAsync();
+        }
+
+        /// <summary>Qualité du Wi-Fi (netsh) : signal, bande, débit négocié. Utile quand « internet rame ».</summary>
+        async Task LoadWifiAsync()
+        {
+            if (Env.IsWinPE) return;
+            var lines = new List<string>();
+            await Runner.RunAsync(Runner.Sys("netsh.exe"), "wlan show interfaces", l => lines.Add(l));
+            string Val(params string[] keys)
+            {
+                foreach (var l in lines)
+                {
+                    var i = l.IndexOf(':');
+                    if (i <= 0) continue;
+                    var k = l.Substring(0, i).Trim();
+                    if (keys.Any(x => k.Equals(x, StringComparison.OrdinalIgnoreCase))) return l.Substring(i + 1).Trim();
+                }
+                return null;
+            }
+            var ssid = Val("SSID");
+            var signal = Val("Signal");
+            if (string.IsNullOrEmpty(ssid) || string.IsNullOrEmpty(signal)) return;
+            int.TryParse(new string(signal.Where(char.IsDigit).ToArray()), out var pct);
+            var band = Val("Bande", "Band");
+            var radio = Val("Type de radio", "Radio type");
+            var rx = Val("Vitesse de réception (Mbits/s)", "Receive rate (Mbps)");
+            var quality = pct >= 70 ? "bon" : pct >= 45 ? "moyen" : "faible";
+            var card = new Card("Wi-Fi");
+            card.Controls.Add(Ui.KeyValues(new[]
+            {
+                new KeyValuePair<string, string>("Réseau", ssid),
+                new KeyValuePair<string, string>("Signal", pct + " % (" + quality + ")"),
+                new KeyValuePair<string, string>("Bande", band ?? "?"),
+                new KeyValuePair<string, string>("Norme", radio ?? "?"),
+                new KeyValuePair<string, string>("Débit négocié", rx != null ? rx + " Mb/s" : "?"),
+            }));
+            if (pct < 45) card.Controls.Add(Ui.Label("Signal faible : rapproche le PC de la box, préfère la bande 5 GHz ou un répéteur / un câble.", Theme.Body, Theme.Warning, true));
+            _page.Body.Controls.Add(card);
+            _page.Body.Controls.SetChildIndex(card, _page.Body.Controls.IndexOf(_adapters) + 1);
+        }
 
         void LoadAdapters()
         {
@@ -149,29 +192,86 @@ namespace Rsolve.Modules
         async Task SpeedAsync()
         {
             _speed.Enabled = false;
-            Write("Test de débit descendant (téléchargement de 25 Mo)…");
-            await Task.Run(() =>
+            Write("Test de débit (serveurs Cloudflare, environ 20 secondes)…");
+            var down = await Task.Run(() => Measure(false));
+            var up = await Task.Run(() => Measure(true));
+            if (down > 0 || up > 0)
             {
+                var text = "Descendant " + (down > 0 ? down.ToString("0") + " Mb/s" : "?") + ", montant " + (up > 0 ? up.ToString("0") + " Mb/s" : "?") + ".";
+                Write("Résultat : " + text);
+                InterventionLog.Add("Débit internet", down >= 8 ? Disks.HealthLevel.Good : Disks.HealthLevel.Caution, text);
+            }
+            _speed.Enabled = true;
+        }
+
+        /// <summary>
+        /// 4 transferts en parallèle pendant ~8 secondes (une seule connexion ne remplit pas une fibre).
+        /// La première seconde est ignorée (montée en vitesse). Retourne des Mb/s.
+        /// </summary>
+        double Measure(bool upload)
+        {
+            const int Streams = 4;
+            const double Duration = 8;
+            long total = 0, warm = 0;
+            var sw = Stopwatch.StartNew();
+            double warmAt = 0;
+            string error = null;
+            var tasks = Enumerable.Range(0, Streams).Select(i => Task.Run(() =>
+            {
+                var buffer = new byte[65536];
                 try
                 {
-                    var req = (HttpWebRequest)WebRequest.Create("https://speed.cloudflare.com/__down?bytes=25000000");
-                    req.UserAgent = "RsolveBoiteAOutils/1.0";
-                    req.Timeout = 30000;
-                    var buffer = new byte[81920];
-                    long total = 0;
-                    var sw = Stopwatch.StartNew();
-                    using (var resp = req.GetResponse())
-                    using (var s = resp.GetResponseStream())
+                    while (sw.Elapsed.TotalSeconds < Duration)
                     {
-                        int n;
-                        while ((n = s.Read(buffer, 0, buffer.Length)) > 0) total += n;
+                        var req = (HttpWebRequest)WebRequest.Create(upload ? "https://speed.cloudflare.com/__up" : "https://speed.cloudflare.com/__down?bytes=100000000");
+                        req.UserAgent = "RsolveBoiteAOutils/1.0";
+                        req.Timeout = 15000;
+                        req.ReadWriteTimeout = 15000;
+                        if (upload)
+                        {
+                            req.Method = "POST";
+                            req.ContentType = "application/octet-stream";
+                            req.ContentLength = 25_000_000;
+                            req.AllowWriteStreamBuffering = false;
+                            using (var s = req.GetRequestStream())
+                                for (long sent = 0; sent < req.ContentLength && sw.Elapsed.TotalSeconds < Duration; sent += buffer.Length)
+                                {
+                                    var n = (int)Math.Min(buffer.Length, req.ContentLength - sent);
+                                    s.Write(buffer, 0, n);
+                                    System.Threading.Interlocked.Add(ref total, n);
+                                }
+                            try { using (req.GetResponse()) { } } catch { }
+                        }
+                        else
+                        {
+                            using (var resp = req.GetResponse())
+                            using (var s = resp.GetResponseStream())
+                            {
+                                int n;
+                                while (sw.Elapsed.TotalSeconds < Duration && (n = s.Read(buffer, 0, buffer.Length)) > 0)
+                                    System.Threading.Interlocked.Add(ref total, n);
+                            }
+                        }
                     }
-                    var mbps = total * 8 / sw.Elapsed.TotalSeconds / 1_000_000;
-                    Write("Débit descendant : " + mbps.ToString("0.0") + " Mb/s (" + Fmt.Size(total) + " en " + sw.Elapsed.TotalSeconds.ToString("0.0") + " s)");
                 }
-                catch (Exception ex) { Write("Test de débit impossible : " + ex.Message); }
-            });
-            _speed.Enabled = true;
+                catch (Exception ex) { error = ex.Message; }
+            })).ToArray();
+
+            // Mesure de départ après 1 seconde
+            while (sw.Elapsed.TotalSeconds < 1 && !tasks.All(t => t.IsCompleted)) System.Threading.Thread.Sleep(50);
+            warm = System.Threading.Interlocked.Read(ref total);
+            warmAt = sw.Elapsed.TotalSeconds;
+            Task.WaitAll(tasks, TimeSpan.FromSeconds(Duration + 20));
+            var end = Math.Min(sw.Elapsed.TotalSeconds, Duration);
+            var bytes = System.Threading.Interlocked.Read(ref total) - warm;
+            if (bytes <= 0 || end <= warmAt)
+            {
+                Write((upload ? "Débit montant" : "Débit descendant") + " : test impossible" + (error != null ? " (" + error + ")" : "") + ".");
+                return 0;
+            }
+            var mbps = bytes * 8 / (end - warmAt) / 1_000_000;
+            Write((upload ? "Débit montant : " : "Débit descendant : ") + mbps.ToString("0.0") + " Mb/s");
+            return mbps;
         }
     }
 }

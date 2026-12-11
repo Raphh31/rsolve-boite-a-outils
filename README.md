@@ -13,19 +13,19 @@ Mise à jour intégrée : un bouton apparaît en bas du menu quand une nouvelle 
 
 | Module | Ce qu'il fait | WinPE |
 |---|---|---|
-| **Bilan** | Tour du PC en un clic, vert / orange / rouge : disques, espace libre, RAM, activation, antivirus, mises à jour, redémarrage en attente, TPM et Secure Boot, démarrage, plantages, batterie. **Rapport d'intervention** client en HTML avec logo, nom du client et ce qui a été fait | Oui (partiel) |
+| **Bilan** | Tour du PC en un clic, vert / orange / rouge : disques (avec alerte firmware), espace libre, RAM, **version de Windows encore supportée ou non**, activation, antivirus, mises à jour, redémarrage en attente, TPM et Secure Boot, **périphériques sans pilote**, **températures au repos**, démarrage, plantages, batterie. **Journal de séance** rempli tout seul (tests de surface, de vitesse, de chauffe, benchmark, pilotes, nettoyage, réparations, sauvegarde) et **rapport d'intervention** client en HTML avec logo | Oui (partiel) |
 | **Disques** | Santé façon Hard Disk Sentinel / CrystalDiskInfo : score, température, heures, données écrites, usure SSD, secteurs réalloués/instables, attributs SMART (SATA) et journal NVMe, partitions, rapport HTML. **Test de surface** en lecture seule (carte des temps de réponse, zones illisibles, test rapide). **Test de vitesse** façon CrystalDiskMark avec avis selon le type de disque. **Alerte firmware** pour les SSD connus pour un défaut grave (Samsung 980/990 PRO, WD SN770/SN580/SN5000, Crucial m4, 840 EVO) | Oui |
 | **Partitions** | Carte graphique des disques, changer la lettre, formater, agrandir, réduire, créer, supprimer, initialiser, effacer un disque, convertir le disque de Windows de MBR en GPT (mbr2gpt). Partitions de Windows protégées | Oui |
 | **Pilotes** | Moteur de Rsolve Pilotes : Windows Update, Catalogue Microsoft, pilotes manquants, carte graphique AMD/NVIDIA/Intel, carte mère, sauvegarde avant installation. Ignorer une version ou un périphérique (clic droit), **retour à une version précédente**, sauvegarde / restauration de tous les pilotes (avant réinstallation), historique | Non |
 | **Performances** | Capteurs en direct (températures, charge, fréquences, conso, VRAM) avec courbes et enregistrement CSV. **Overlay en jeu** façon Afterburner via RTSS. **Benchmark** FPS / 1 % low / 0,1 % low / saccades avec PresentMon, rapport HTML et historique pour comparer. **Test de chauffe** du processeur avec avis sur le refroidissement. Liste de tous les capteurs | Non |
 | **Sauvegarde** | Données du client avant réinstallation : dossiers perso, OneDrive local, profils des navigateurs, Wi-Fi, liste des logiciels. Restauration dans le nouveau compte | Oui |
-| **Image et clonage** | Capture d'une partition en .wim et restauration (DISM + bcdboot), clonage disque à disque secteur par secteur | Oui (conseillé) |
+| **Image et clonage** | Capture d'une partition en .wim (avec contrôle de la place) et restauration (DISM + bcdboot, choix de l'édition pour un install.wim d'ISO Windows), clonage disque à disque secteur par secteur qui relit les zones abîmées secteur par secteur pour en perdre le moins possible | Oui (conseillé) |
 | **Plantages** | Écrans bleus (codes expliqués), arrêts brutaux, erreurs disque, matérielles (WHEA) et du pilote graphique, logiciels qui plantent, minidumps, pistes de résolution | Oui (journaux du Windows installé) |
 | **Réparations** | SFC, DISM RestoreHealth, réinitialisation Windows Update et réseau, analyse du disque. WinPE : réparation du démarrage (bcdboot), SFC hors ligne | Oui |
 | **Nettoyage** | Temporaires, cache Windows Update, rapports d'erreurs, miniatures, corbeille, Windows.old, nettoyage des composants | Non |
 | **Démarrage** | Programmes au démarrage, activation / désactivation | Non |
 | **Logiciels** | Logiciels installés, repérage des inutiles, désinstallation. **Pack d'installation winget** (Chrome, 7-Zip, VLC…), mise à jour de tous les logiciels, retrait des applis préinstallées (Candy Crush, TikTok…) | Non |
-| **Réseau** | Cartes réseau, diagnostic pas à pas (box, internet, DNS, HTTPS), test de débit | Oui |
+| **Réseau** | Cartes réseau, **qualité du Wi-Fi** (signal, bande, débit négocié), diagnostic pas à pas (box, internet, DNS, HTTPS), test de débit descendant et montant sur 4 connexions | Oui |
 | **Système** | Infos du PC, clé Windows du BIOS et activation, santé batterie, test mémoire, analyse Defender | Partiel |
 | **Clé WinPE / Outils WinPE** | Sous Windows : prépare le script de création de la clé. Dans WinPE : invite de commandes, bloc-notes, registre, clavier AZERTY, réseau, charger un pilote (drvload), injecter des pilotes dans le Windows installé, BitLocker (état, déverrouillage), redémarrer / éteindre | Oui |
 
@@ -42,6 +42,11 @@ Composants ajoutés : WMI, .NET, Scripting, PowerShell, StorageWMI, DismCmdlets,
 ## Sécurité des opérations
 
 - Lecture seule par défaut (santé, test de surface, bilan, plantages).
+- L'appli tourne en administrateur, donc rien de ce qu'elle lance ne passe par un endroit modifiable par un autre programme : scripts diskpart, installeurs et pilotes téléchargés vont dans un dossier temporaire réservé aux administrateurs (Windows\Temp), les bibliothèques intégrées sont chargées en mémoire sans fichier, PresentMon n'est relancé que s'il est signé par Intel ou identique à celui téléchargé (empreinte gardée dans le registre machine).
+- **Mise à jour intégrée** : téléchargement seulement depuis ce dépôt, empreinte SHA-256 publiée avec chaque release et vérifiée, identité et version de l'exe contrôlées, remplacement sans script.
+- **Pilotes du Catalogue Microsoft** : HTTPS en priorité, sinon signature Microsoft obligatoire sur l'archive ; un retour de version qui échoue remet automatiquement l'ancien pilote.
+- Le nettoyage ne suit jamais les liens (jonctions) et passe par le Nettoyage de disque de Windows pour Windows.old.
+- Partitions : avant de formater ou supprimer, diskpart doit confirmer la position exacte de la partition (pas seulement son numéro) ; noms de volume filtrés ; impossible de toucher au lecteur d'où tourne l'appli.
 - Toute opération qui écrit sur un disque demande une confirmation, et les plus dangereuses demandent de **retaper un mot** (FORMATER, SUPPRIMER, EFFACER n, CLONER n, RESTAURER X).
 - Les partitions de Windows (EFI, récupération, réservée) ne peuvent pas être supprimées ni formatées ; le disque du Windows en cours ne peut pas être effacé ni servir de destination de clonage.
 
@@ -62,5 +67,9 @@ Composants ajoutés : WMI, .NET, Scripting, PowerShell, StorageWMI, DismCmdlets,
 ## À venir
 
 - Régénération des disques durs (réécriture des zones faibles, façon Hard Disk Sentinel)
+
+## Tests automatiques
+
+`tests/Logique` vérifie la logique pure (calculs du benchmark, lecture des CSV PresentMon, avis en clair, overlay RTSS, règles firmware, score de santé, avis du test de vitesse). Ils tournent à chaque compilation sur GitHub : si un test échoue, aucune release n'est publiée.
 
 Charte graphique : `brand/DA-Rsolve.md`. Licences des composants tiers : `THIRD-PARTY-NOTICES.md`.
