@@ -48,6 +48,27 @@ namespace Rsolve.Disks
             return DeviceIoControl(h, code, input, input?.Length ?? 0, output, outSize, out _, IntPtr.Zero) ? output : null;
         }
 
+        public const uint IOCTL_DISK_GET_DRIVE_GEOMETRY_EX = 0x000700A0;
+
+        /// <summary>
+        /// Taille d'un secteur logique du disque (512 ou 4096 octets), null si le pilote ne répond pas.
+        /// Les tables de partitions comptent en secteurs : on ne clone pas entre deux tailles différentes.
+        /// </summary>
+        public static int? LogicalSectorSize(int number)
+        {
+            try
+            {
+                using (var h = OpenDisk(number, false))
+                {
+                    var g = Ioctl(h, IOCTL_DISK_GET_DRIVE_GEOMETRY_EX, null, 256);
+                    if (g == null) return null;
+                    var bps = BitConverter.ToInt32(g, 20);   // DISK_GEOMETRY.BytesPerSector
+                    return bps >= 512 && bps <= 65536 && (bps & (bps - 1)) == 0 ? bps : (int?)null;
+                }
+            }
+            catch { return null; }
+        }
+
         public static void PutUInt(byte[] b, int offset, uint v) => BitConverter.GetBytes(v).CopyTo(b, offset);
 
         // ---------- Lecture / écriture directe (test de surface, clonage) ----------

@@ -172,7 +172,7 @@ namespace Rsolve.Modules
                 MessageBox.Show(FindForm(), "Impossible de restaurer sur la partition de Windows en cours. Passe par la clé WinPE.", "Rsolve");
                 return;
             }
-            if (!Dialogs.ConfirmTyped(FindForm(), "La partition " + letter + ": va être formatée puis remplie avec l'image " + Path.GetFileName(wim) + ".", "RESTAURER " + letter.ToUpperInvariant())) return;
+            if (!Dialogs.ConfirmTyped(FindForm(), "La partition " + letter + ": va être formatée puis remplie avec l'image " + Path.GetFileName(wim) + "." + PartitionService.ContentWarning(letter[0]), "RESTAURER " + letter.ToUpperInvariant())) return;
 
             Log("> Formatage de " + letter + ":");
             var fmt = await PartitionService.Diskpart("select volume " + letter, "format fs=ntfs quick label=\"Windows\"");
@@ -258,6 +258,18 @@ namespace Rsolve.Modules
             var dstPick = Dialogs.Choice(FindForm(), "Cloner", "Disque DESTINATION (sera entièrement écrasé) :", targets.Select(Desc).ToArray());
             if (dstPick == null) return;
             var dst = targets.First(d => Desc(d) == dstPick);
+
+            // Les partitions sont décrites en numéros de secteurs : une copie 512 → 4096 octets (ou l'inverse)
+            // donnerait une table de partitions fausse et un disque illisible
+            var srcSector = await Task.Run(() => Native.LogicalSectorSize(src.Number));
+            var dstSector = await Task.Run(() => Native.LogicalSectorSize(dst.Number));
+            if (srcSector.HasValue && dstSector.HasValue && srcSector != dstSector)
+            {
+                Log("Clonage impossible : le disque source utilise des secteurs de " + srcSector + " octets et la destination de " + dstSector
+                    + " octets. Une copie secteur par secteur donnerait un disque illisible. Passe par Capturer / Restaurer une image (partition par partition).");
+                return;
+            }
+            var sector = srcSector ?? 512;
             if (!Dialogs.ConfirmTyped(FindForm(),
                     "Tout le contenu du disque " + dst.Number + " (" + dst.Name + ", " + Fmt.Size(dst.Size) + ") va être remplacé par une copie du disque " + src.Number + ".",
                     "CLONER " + dst.Number)) return;
@@ -269,7 +281,7 @@ namespace Rsolve.Modules
             _cts = new CancellationTokenSource();
             var token = _cts.Token;
             Log("> Clonage du disque " + src.Number + " vers le disque " + dst.Number);
-            var ok = await Task.Run(() => RawCopy(src.Number, dst.Number, src.Size, token));
+            var ok = await Task.Run(() => RawCopy(src.Number, dst.Number, src.Size, sector, token));
 
             await PartitionService.Diskpart("select disk " + dst.Number, "online disk noerr");
             if (ok)
@@ -280,10 +292,9 @@ namespace Rsolve.Modules
             }
         }
 
-        bool RawCopy(int src, int dst, long size, CancellationToken token)
+        bool RawCopy(int src, int dst, long size, int sectorSize, CancellationToken token)
         {
             const int Block = 4 * 1024 * 1024;
-            const int Sector = 512;
             var buffer = Native.AllocAligned(Block);
             var sw = Stopwatch.StartNew();
             long done = 0, badBytes = 0;
@@ -296,12 +307,12 @@ namespace Rsolve.Modules
                     {
                         if (token.IsCancellationRequested) { Log("Clonage arrêté : le disque de destination est incomplet et inutilisable en l'état."); return false; }
                         int len = (int)Math.Min(Block, size - done);
-                        len -= len % Sector;   // lectures alignées sur les secteurs (512 octets, y compris la fin du disque)
+                        len -= len % sectorSize;   // lectures alignées sur les secteurs (512 ou 4096 octets, y compris la fin du disque)
                         if (len <= 0) break;
                         if (!ReadAt(hs, done, buffer, len))
                         {
                             // Zone abîmée : on relit par petits morceaux pour ne perdre que les secteurs vraiment illisibles
-                            badBytes += ReadSlowly(hs, done, buffer, len);
+                            badBytes += ReadSlowly(hs, done, buffer, len, sectorSize);
                         }
                         if (!Native.SetFilePointerEx(hd, done, out _, 0) || !Native.WriteFile(hd, buffer, len, out var put, IntPtr.Zero) || put != len)
                         {
@@ -321,7 +332,7 @@ namespace Rsolve.Modules
                     Native.SimpleIoctl(hd, Native.IOCTL_DISK_UPDATE_PROPERTIES);
                 }
                 if (badBytes > 0)
-                    Log("Attention : " + Fmt.Num(badBytes / Sector) + " secteur(s) illisible(s) sur la source, remplacés par des zéros. Les fichiers concernés peuvent être abîmés : remplace le disque source.");
+                    Log("Attention : " + Fmt.Num(badBytes / sectorSize) + " secteur(s) illisible(s) sur la source, remplacés par des zéros. Les fichiers concernés peuvent être abîmés : remplace le disque source.");
                 return true;
             }
             catch (Exception ex)
@@ -339,23 +350,23 @@ namespace Rsolve.Modules
             => Native.SetFilePointerEx(h, offset, out _, 0) && Native.ReadFile(h, buffer, len, out var got, IntPtr.Zero) && got == len;
 
         /// <summary>Relit une zone en morceaux de 64 Ko puis secteur par secteur. Retourne le nombre d'octets illisibles (mis à zéro).</summary>
-        long ReadSlowly(Microsoft.Win32.SafeHandles.SafeFileHandle h, long offset, IntPtr buffer, int len)
+        long ReadSlowly(Microsoft.Win32.SafeHandles.SafeFileHandle h, long offset, IntPtr buffer, int len, int sectorSize)
         {
-            const int Chunk = 64 * 1024, Sector = 512;
+            const int Chunk = 64 * 1024;
             long bad = 0;
             for (int o = 0; o < len; o += Chunk)
             {
                 int clen = Math.Min(Chunk, len - o);
                 if (ReadAt(h, offset + o, IntPtr.Add(buffer, o), clen)) continue;
-                for (int so = 0; so < clen; so += Sector)
+                for (int so = 0; so < clen; so += sectorSize)
                 {
                     var p = IntPtr.Add(buffer, o + so);
-                    if (ReadAt(h, offset + o + so, p, Sector)) continue;
-                    ZeroFill(p, Sector);
-                    bad += Sector;
+                    if (ReadAt(h, offset + o + so, p, sectorSize)) continue;
+                    ZeroFill(p, sectorSize);
+                    bad += sectorSize;
                 }
             }
-            if (bad > 0) Log("Secteurs illisibles vers " + Fmt.Size(offset) + " : " + Fmt.Num(bad / Sector) + " remplacé(s) par des zéros.");
+            if (bad > 0) Log("Secteurs illisibles vers " + Fmt.Size(offset) + " : " + Fmt.Num(bad / sectorSize) + " remplacé(s) par des zéros.");
             return bad;
         }
 

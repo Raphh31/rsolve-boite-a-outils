@@ -186,6 +186,24 @@ namespace Rsolve.Disks
             }
         }
 
+        /// <summary>
+        /// Avertissement à ajouter avant d'effacer un lecteur qui contient un Windows ou des profils d'utilisateurs.
+        /// Depuis WinPE, le Windows du client n'est ni « boot » ni « system » : rien d'autre ne le signale.
+        /// </summary>
+        public static string ContentWarning(char letter)
+        {
+            if (letter == '\0') return "";
+            try
+            {
+                if (File.Exists(letter + @":\Windows\System32\config\SYSTEM"))
+                    return "\n\nATTENTION : ce lecteur contient une installation de Windows (et sans doute les fichiers du client dans Users).";
+                if (Directory.Exists(letter + @":\Users"))
+                    return "\n\nATTENTION : ce lecteur contient un dossier Users (données d'utilisateurs).";
+            }
+            catch { }
+            return "";
+        }
+
         /// <summary>Nom de volume sûr pour diskpart et format : lettres, chiffres, espace, tiret, souligné, 32 caractères max.</summary>
         public static string SafeLabel(string label, int max = 32)
         {

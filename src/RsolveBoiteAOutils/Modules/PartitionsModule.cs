@@ -217,7 +217,7 @@ namespace Rsolve.Modules
             var label = AskLabel("Formater", fs, string.IsNullOrEmpty(_sel.Label) ? "Données" : _sel.Label);
             if (label == null) return;
             if (_sel.Letter != '\0' && HostsThisAppLetter(_sel.Letter)) { Log("Impossible : la boîte à outils tourne depuis ce lecteur."); return; }
-            if (!Dialogs.ConfirmTyped(FindForm(), "Toutes les données de " + _sel.Title + " (" + Fmt.Size(_sel.Size) + ") seront effacées.", "FORMATER")) return;
+            if (!Dialogs.ConfirmTyped(FindForm(), "Toutes les données de " + _sel.Title + " (" + Fmt.Size(_sel.Size) + ") seront effacées." + PartitionService.ContentWarning(_sel.Letter), "FORMATER")) return;
             if (!await VerifySelection()) return;
             await RunDiskpart("Formatage en " + fs, Sel, SelPart, "format fs=" + fs.ToLowerInvariant() + " label=\"" + label + "\" quick");
         }
@@ -231,7 +231,7 @@ namespace Rsolve.Modules
         async Task DeleteAsync()
         {
             if (_sel.Letter != '\0' && HostsThisAppLetter(_sel.Letter)) { Log("Impossible : la boîte à outils tourne depuis ce lecteur."); return; }
-            if (!Dialogs.ConfirmTyped(FindForm(), "La partition " + _sel.Title + " (" + Fmt.Size(_sel.Size) + ") et tout son contenu vont être supprimés.", "SUPPRIMER")) return;
+            if (!Dialogs.ConfirmTyped(FindForm(), "La partition " + _sel.Title + " (" + Fmt.Size(_sel.Size) + ") et tout son contenu vont être supprimés." + PartitionService.ContentWarning(_sel.Letter), "SUPPRIMER")) return;
             if (!await VerifySelection()) return;
             await RunDiskpart("Suppression de la partition", Sel, SelPart, "delete partition override");
         }
@@ -272,7 +272,9 @@ namespace Rsolve.Modules
             var label = AskLabel("Créer une partition", fs, "Données");
             if (label == null) return;
             var sizeArg = mb.Value >= maxMb - 1 ? "" : " size=" + mb.Value;
-            await RunDiskpart("Création d'une partition de " + Fmt.Num(mb.Value) + " Mo", Sel, "create partition primary" + sizeArg,
+            // Sans « offset », diskpart prend le plus grand espace libre du disque, pas forcément celui choisi
+            var offsetArg = " offset=" + SafetyRules.CreateOffsetKb(_sel.Offset);
+            await RunDiskpart("Création d'une partition de " + Fmt.Num(mb.Value) + " Mo", Sel, "create partition primary" + sizeArg + offsetArg,
                 "format fs=" + fs.ToLowerInvariant() + " label=\"" + label + "\" quick", "assign");
         }
 
