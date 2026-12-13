@@ -33,6 +33,7 @@ namespace Rsolve.Tests
             Run("Firmwares SSD", Firmware);
             Run("Santé des disques", Health);
             Run("Test de vitesse : avis", Speed);
+            Run("Règles de sécurité", Safety);
             Console.WriteLine(_ok + " vérification(s) réussie(s), " + _ko + " échec(s).");
             return _ko == 0 ? 0 : 1;
         }
@@ -231,6 +232,54 @@ namespace Rsolve.Tests
             Check(SpeedTest.Verdict(new DiskInfo { Bus = "SATA", IsSsd = true }, L(250)).level == HealthLevel.Caution, "SSD SATA bridé");
             Check(SpeedTest.Verdict(new DiskInfo { Bus = "USB" }, L(35)).level == HealthLevel.Caution, "USB 2");
             Check(SpeedTest.Verdict(new DiskInfo { Bus = "SATA", IsHdd = true }, L(150)).level == HealthLevel.Good, "disque dur normal");
+        }
+
+        static void Safety()
+        {
+            // Éditeur d'une signature
+            Check(SafetyRules.SignerMatches("CN=Microsoft Corporation, O=Microsoft Corporation, L=Redmond, S=Washington, C=US", "Microsoft"), "Microsoft Corporation accepté");
+            Check(SafetyRules.SignerMatches("CN=Microsoft Windows Hardware Compatibility Publisher, O=Microsoft Corporation, C=US", "Microsoft"), "éditeur matériel Microsoft accepté");
+            Check(SafetyRules.SignerMatches("CN=Intel Corporation, O=Intel Corporation, L=Santa Clara, C=US", "Intel"), "Intel accepté");
+            Check(SafetyRules.SignerMatches("CN=\"Intel(R) Something\", O=Intel Corporation", "Intel"), "Intel(R) entre guillemets accepté");
+            Check(!SafetyRules.SignerMatches("CN=NotMicrosoft Ltd, O=NotMicrosoft Ltd", "Microsoft"), "NotMicrosoft refusé");
+            Check(!SafetyRules.SignerMatches("CN=Acme (ex-Microsoft), O=Acme", "Microsoft"), "Microsoft au milieu du nom refusé");
+            Check(!SafetyRules.SignerMatches("CN=Microsofty SARL, O=Microsofty SARL", "Microsoft"), "Microsofty refusé");
+            Check(!SafetyRules.SignerMatches("", "Microsoft"), "sujet vide refusé");
+            Check(!SafetyRules.SignerMatches("OU=Microsoft Corporation, CN=Pirate", "Microsoft"), "OU n'est pas O");
+
+            // Empreinte SHA-256 publiée
+            var h = new string('a', 64);
+            Check(SafetyRules.ParseSha256(h + "  RsolveBoiteAOutils.exe") == h, "empreinte avec nom de fichier");
+            Check(SafetyRules.ParseSha256(h.ToUpperInvariant() + "\r\n") == h, "empreinte en majuscules");
+            Check(SafetyRules.ParseSha256("<html>Not found</html>") == null, "page d'erreur refusée");
+            Check(SafetyRules.ParseSha256("abc123") == null, "empreinte trop courte refusée");
+            Check(SafetyRules.ParseSha256(null) == null, "empreinte absente");
+
+            // Nettoyage
+            var now = new DateTime(2026, 12, 13, 12, 0, 0, DateTimeKind.Utc);
+            Check(!SafetyRules.IsOldEnough(now.AddHours(-2), now), "fichier temporaire récent gardé");
+            Check(SafetyRules.IsOldEnough(now.AddDays(-3), now), "vieux fichier temporaire supprimé");
+            Check(SafetyRules.IsOwnWorkFolder("rsolve-diskpart-0123"), "dossier de travail Rsolve protégé");
+            Check(!SafetyRules.IsOwnWorkFolder("chrome_installer"), "autre dossier nettoyé");
+
+            // Partitions : création au début de l'espace libre choisi
+            Check(SafetyRules.CreateOffsetKb(1024L * 1024 * 1024) == 1024 * 1024, "décalage aligné gardé (1 Go)");
+            Check(SafetyRules.CreateOffsetKb(1024L * 1024 * 1024 + 1) == 1024 * 1024 + 1024, "décalage arrondi au Mo supérieur");
+            Check(SafetyRules.CreateOffsetKb(0) == 1024, "jamais avant 1 Mo");
+
+            // Sauvegarde : données hors des dossiers habituels
+            Check(SafetyRules.IsUnusualProfileFolder("Projets"), "dossier perso inhabituel repéré");
+            Check(SafetyRules.IsUnusualProfileFolder("Saved Games"), "sauvegardes de jeux repérées");
+            Check(SafetyRules.IsUnusualProfileFolder("source"), "dossier source (développement) repéré");
+            Check(!SafetyRules.IsUnusualProfileFolder("Documents"), "Documents déjà sauvegardé");
+            Check(!SafetyRules.IsUnusualProfileFolder("AppData"), "AppData ignoré");
+            Check(!SafetyRules.IsUnusualProfileFolder("OneDrive - Entreprise"), "OneDrive géré à part");
+            Check(!SafetyRules.IsUnusualProfileFolder(".vscode"), "réglages d'outils ignorés");
+            Check(SafetyRules.IsUnusualRootFolder("Photos"), "C:\\Photos repéré");
+            Check(!SafetyRules.IsUnusualRootFolder("Program Files (x86)"), "Program Files ignoré");
+            Check(!SafetyRules.IsUnusualRootFolder("$Recycle.Bin"), "dossiers système $ ignorés");
+            Check(SafetyRules.HoldsRedirectedFolders(new[] { @"C:\Users\a\OneDrive\Bureau", @"C:\Users\a\OneDrive\Perso" }), "Bureau redirigé dans OneDrive");
+            Check(!SafetyRules.HoldsRedirectedFolders(new[] { @"C:\Users\a\OneDrive\Perso" }), "OneDrive sans dossier redirigé");
         }
     }
 }

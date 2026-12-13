@@ -18,6 +18,7 @@
   <ItemGroup>
     <Compile Include="..\..\src\RsolveBoiteAOutils\Core\Fmt.cs" Link="Src\Fmt.cs" />
     <Compile Include="..\..\src\RsolveBoiteAOutils\Core\Env.cs" Link="Src\Env.cs" />
+    <Compile Include="..\..\src\RsolveBoiteAOutils\Core\SafetyRules.cs" Link="Src\SafetyRules.cs" />
     <Compile Include="..\..\src\RsolveBoiteAOutils\Disks\DiskModels.cs" Link="Src\DiskModels.cs" />
     <Compile Include="..\..\src\RsolveBoiteAOutils\Disks\Smart.cs" Link="Src\Smart.cs" />
     <Compile Include="..\..\src\RsolveBoiteAOutils\Disks\Native.cs" Link="Src\Native.cs" />

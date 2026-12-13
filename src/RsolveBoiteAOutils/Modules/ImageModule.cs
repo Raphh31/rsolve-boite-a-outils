@@ -38,19 +38,19 @@ namespace Rsolve.Modules
             var capture = new Card("Capturer une partition dans un fichier image",
                 "Crée un fichier .wim (compressé) avec tout le contenu d'une partition, par exemple C: avant une grosse intervention. Le fichier va sur un autre disque.");
             var capBtn = new RButton("Capturer…", true);
-            capBtn.Click += async (s, e) => await Guard(CaptureAsync);
+            capBtn.Click += async (s, e) => await Guard("Capture d'image", CaptureAsync);
             capture.Controls.Add(Ui.Row(capBtn));
             _page.Add(capture);
 
             var apply = new RButton("Restaurer…", true);
-            apply.Click += async (s, e) => await Guard(ApplyAsync);
+            apply.Click += async (s, e) => await Guard("Restauration d'image", ApplyAsync);
             var restore = new Card("Restaurer une image sur une partition",
                 "Remet le contenu d'un fichier .wim sur une partition (formatée avant). Pour une partition Windows, les fichiers de démarrage sont recréés.");
             restore.Controls.Add(Ui.Row(apply));
             _page.Add(restore);
 
             var cloneBtn = new RButton("Cloner…", true);
-            cloneBtn.Click += async (s, e) => await Guard(CloneAsync);
+            cloneBtn.Click += async (s, e) => await Guard("Clonage de disque", CloneAsync);
             var clone = new Card("Cloner un disque entier",
                 "Copie un disque secteur par secteur sur un autre (même taille ou plus grand) : partitions, Windows, données, tout. Idéal pour passer d'un disque dur à un SSD. Le disque de destination est entièrement écrasé.");
             clone.Controls.Add(Ui.Row(cloneBtn));
@@ -66,11 +66,11 @@ namespace Rsolve.Modules
             _page.Add(log);
         }
 
-        async Task Guard(Func<Task> action)
+        async Task Guard(string name, Func<Task> action)
         {
             if (_busy) { MessageBox.Show(FindForm(), "Une opération est déjà en cours.", "Rsolve"); return; }
             _busy = true;
-            try { await action(); }
+            try { using (Operations.Begin(name)) await action(); }
             catch (Exception ex) { Log("Erreur : " + ex.Message); }
             finally { _busy = false; }
         }

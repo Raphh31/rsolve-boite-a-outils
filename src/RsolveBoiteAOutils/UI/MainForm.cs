@@ -128,6 +128,22 @@ namespace Rsolve.UI
                 if (_items.Count > 0) Select(_items[0].button);
                 await CheckUpdateAsync();
             };
+            FormClosing += OnClosing;
+        }
+
+        /// <summary>Prévient avant de quitter pendant une opération longue (clonage, image, formatage, sauvegarde…).</summary>
+        void OnClosing(object sender, FormClosingEventArgs e)
+        {
+            // Fermeture de Windows ou mise à jour de l'appli : on ne bloque pas
+            if (e.CloseReason == CloseReason.WindowsShutDown || e.CloseReason == CloseReason.ApplicationExitCall) return;
+            var running = Operations.Current();
+            if (running.Length == 0) return;
+            var answer = MessageBox.Show(this,
+                "Opération en cours : " + string.Join(", ", running) + ".\n\n"
+                + "Fermer maintenant peut laisser un disque ou des fichiers dans un état incomplet (un clonage ou une restauration interrompus rendent le disque de destination inutilisable).\n\n"
+                + "Fermer quand même ?",
+                "Rsolve", MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2);
+            if (answer != DialogResult.Yes) e.Cancel = true;
         }
 
         readonly RButton _updateButton = new RButton("Mise à jour disponible", true);

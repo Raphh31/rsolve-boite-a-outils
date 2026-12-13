@@ -133,7 +133,7 @@ namespace Rsolve.Modules
             {
                 if (_busy) return;
                 _busy = true;
-                try { await action(); }
+                try { using (Operations.Begin("Partitions : " + text)) await action(); }
                 catch (Exception ex) { Log("Erreur : " + ex.Message); }
                 finally { _busy = false; }
             };

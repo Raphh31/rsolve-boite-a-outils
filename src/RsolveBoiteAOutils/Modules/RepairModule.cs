@@ -73,7 +73,7 @@ namespace Rsolve.Modules
                 _state.ForeColor = Theme.Accent;
                 try
                 {
-                    await action();
+                    using (Operations.Begin(title)) await action();
                     if (!_state.Text.StartsWith("Annulé"))
                         InterventionLog.Add("Réparation", _lastOk ? Disks.HealthLevel.Good : Disks.HealthLevel.Caution, title + " : " + _state.Text);
                 }
