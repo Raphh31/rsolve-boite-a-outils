@@ -1,0 +1,34 @@
+name: Vérification
+
+# Branches de travail et demandes de fusion : tests et compilation sous Windows, SANS publier de release.
+# (La release est faite uniquement par build.yml, sur main.)
+on:
+  push:
+    branches-ignore: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  verif:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+
+      - name: Tests de la logique (calculs, règles, textes)
+        run: dotnet run --project tests/Logique/Logique.csproj -c Release
+
+      - name: Compiler
+        run: dotnet build src/RsolveBoiteAOutils/RsolveBoiteAOutils.csproj -c Release -nologo
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: RsolveBoiteAOutils-test
+          path: src/RsolveBoiteAOutils/bin/Release/net48/RsolveBoiteAOutils.exe
+          retention-days: 7
