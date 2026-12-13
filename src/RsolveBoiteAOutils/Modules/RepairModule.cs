@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Text;
@@ -36,6 +37,9 @@ namespace Rsolve.Modules
             }
             else
             {
+                _page.Add(Action("Créer un point de restauration",
+                    "À faire avant toute intervention (pilotes, nettoyage, désinstallations) : permet de revenir en arrière depuis « Restauration du système ». Active la protection du système si elle est coupée.",
+                    "Créer le point", RestorePointAsync));
                 _page.Add(Action("Vérifier les fichiers système (SFC)",
                     "Contrôle tous les fichiers de Windows et remplace ceux qui sont corrompus. 10 à 20 minutes.",
                     "Lancer SFC", () => Run(Runner.Sys("sfc.exe"), "/scannow", Encoding.Unicode)));
@@ -49,8 +53,8 @@ namespace Rsolve.Modules
                     "Remet à zéro la pile réseau (Winsock, TCP/IP) et vide le cache DNS. Utile quand internet ne marche plus sans raison. Redémarrage nécessaire.",
                     "Réinitialiser", ResetNetworkAsync, confirm: "Réinitialiser le réseau ? Un redémarrage sera nécessaire et les réglages réseau personnalisés (IP fixe, proxy) peuvent être perdus."));
                 _page.Add(Action("Vérifier le disque système",
-                    "Analyse le système de fichiers du disque C: en lecture seule, sans redémarrer.",
-                    "Analyser C:", () => Run(Runner.Sys("chkdsk.exe"), "C: /scan")));
+                    "Analyse le système de fichiers du disque " + SysDrive + " en ligne, sans redémarrer. Les petites erreurs sont corrigées au passage ; s'il faut aller plus loin, chkdsk le signale.",
+                    "Analyser " + SysDrive, () => Run(Runner.Sys("chkdsk.exe"), SysDrive + " /scan")));
             }
 
             var log = new Card("Journal");
@@ -84,6 +88,37 @@ namespace Rsolve.Modules
             };
             c.Controls.Add(Ui.Row(b));
             return c;
+        }
+
+        /// <summary>Lecteur du Windows en cours (« C: » presque toujours).</summary>
+        static string SysDrive
+        {
+            get
+            {
+                var root = Path.GetPathRoot(Environment.GetFolderPath(Environment.SpecialFolder.Windows)) ?? "";
+                return root.Length >= 2 && root[1] == ':' ? root.Substring(0, 2).ToUpperInvariant() : "C:";
+            }
+        }
+
+        async Task RestorePointAsync()
+        {
+            var name = "Rsolve - avant intervention du " + DateTime.Now.ToString("dd/MM/yyyy HH:mm");
+            Write("Création du point de restauration « " + name + " »…");
+            // 12 = modification des réglages (point « manuel » générique)
+            var r = await Task.Run(() => RsolvePilotes.Services.BackupService.CreateRestorePoint(name, 12));
+            if (!r.Ok && r.Message.IndexOf("désactivée", StringComparison.OrdinalIgnoreCase) >= 0)
+            {
+                Write(r.Message + ".");
+                if (MessageBox.Show(FindForm(), "La protection du système (points de restauration) est désactivée sur " + SysDrive + ".\n\nL'activer maintenant ? Windows réserve alors un peu de place sur le disque pour les points de restauration.",
+                        "Rsolve", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes)
+                { Done(1, "", "Annulé"); return; }
+                var en = await Task.Run(() => RsolvePilotes.Services.BackupService.EnableSystemProtection());
+                Write(en.Message + ".");
+                if (!en.Ok) { Done(1, "", "Protection du système impossible à activer"); return; }
+                r = await Task.Run(() => RsolvePilotes.Services.BackupService.CreateRestorePoint(name, 12));
+            }
+            Write(r.Message + ".");
+            Done(r.Ok ? 0 : 1, "Point de restauration créé", r.Message);
         }
 
         void Write(string line)
@@ -141,25 +176,44 @@ namespace Rsolve.Modules
             Done(0, "Réseau réinitialisé. Redémarre le PC pour finir.");
         }
 
-        /// <summary>Trouve le Windows installé sur les disques (depuis WinPE).</summary>
-        static string FindOfflineWindows()
+        /// <summary>
+        /// Trouve le Windows installé sur les disques (depuis WinPE). S'il y en a plusieurs (ancien disque branché,
+        /// disque cloné, double démarrage), on demande lequel : réparer le mauvais ne servirait à rien.
+        /// </summary>
+        string FindOfflineWindows()
         {
+            var found = new List<string>();
             foreach (var drive in DriveInfo.GetDrives().Where(d => d.DriveType == DriveType.Fixed && d.IsReady))
             {
                 var root = drive.RootDirectory.FullName;
                 if (root.StartsWith("X", StringComparison.OrdinalIgnoreCase)) continue;   // WinPE lui-même
                 var win = Path.Combine(root, "Windows");
-                if (File.Exists(Path.Combine(win, "System32", "config", "SYSTEM"))) return win;
+                if (File.Exists(Path.Combine(win, "System32", "config", "SYSTEM"))) found.Add(win);
             }
-            return null;
+            if (found.Count <= 1) return found.FirstOrDefault();
+            string Describe(string w)
+            {
+                try
+                {
+                    var d = new DriveInfo(Path.GetPathRoot(w));
+                    var label = string.IsNullOrEmpty(d.VolumeLabel) ? "" : d.VolumeLabel + ", ";
+                    var system = new FileInfo(Path.Combine(w, "System32", "config", "SYSTEM")).LastWriteTime;
+                    return w + "  (" + label + Fmt.Size(d.TotalSize) + ", utilisé le " + system.ToString("dd/MM/yyyy") + ")";
+                }
+                catch { return w; }
+            }
+            var labels = found.Select(Describe).ToArray();
+            string pick = null;
+            pick = Dialogs.Choice(FindForm(), "Plusieurs Windows trouvés", "Plusieurs installations de Windows sont présentes. Laquelle réparer ?\n(La date indique la dernière utilisation.)", labels);
+            return pick == null ? null : found[Array.IndexOf(labels, pick)];
         }
 
         async Task RepairBootAsync()
         {
             var win = FindOfflineWindows();
-            if (win == null) { Write("Aucune installation de Windows trouvée sur les disques."); Done(1); return; }
+            if (win == null) { Write("Aucune installation de Windows trouvée (ou choix annulé)."); Done(1); return; }
             Write("Windows trouvé : " + win);
-            if (MessageBox.Show("Recréer les fichiers de démarrage pour " + win + " ?", "Rsolve", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes)
+            if (MessageBox.Show(FindForm(), "Recréer les fichiers de démarrage pour " + win + " ?", "Rsolve", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes)
             { Done(1, "", "Annulé"); return; }
             var code = await Runner.RunAsync(Runner.Sys("bcdboot.exe"), "\"" + win + "\" /f ALL", Write);
             Done(code, "Démarrage réparé. Retire la clé et redémarre.");
@@ -168,7 +222,7 @@ namespace Rsolve.Modules
         async Task OfflineSfcAsync()
         {
             var win = FindOfflineWindows();
-            if (win == null) { Write("Aucune installation de Windows trouvée sur les disques."); Done(1); return; }
+            if (win == null) { Write("Aucune installation de Windows trouvée (ou choix annulé)."); Done(1); return; }
             var root = Path.GetPathRoot(win);
             Write("Windows trouvé : " + win);
             var code = await Runner.RunAsync(Runner.Sys("sfc.exe"), "/scannow /offbootdir=" + root + " /offwindir=" + win, Write, Encoding.Unicode);

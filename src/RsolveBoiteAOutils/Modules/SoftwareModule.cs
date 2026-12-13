@@ -119,10 +119,14 @@ namespace Rsolve.Modules
                 var ids = _packBoxes.Where(x => x.box.Checked).Select(x => x.id).ToList();
                 if (ids.Count == 0) return;
                 install.Enabled = false;
-                foreach (var id in ids)
+                using (Operations.Begin("Installation de logiciels"))
                 {
-                    WLog("— Installation de " + id);
-                    await Winget("install --id " + id + " -e --silent --accept-package-agreements --accept-source-agreements --disable-interactivity");
+                    foreach (var id in ids)
+                    {
+                        WLog("— Installation de " + id);
+                        // --source winget : dépôt officiel uniquement (sans le Microsoft Store, qui demande parfois une connexion)
+                        await Winget("install --id " + id + " -e --source winget --silent --accept-package-agreements --accept-source-agreements --disable-interactivity");
+                    }
                 }
                 WLog("Installation terminée.");
                 install.Enabled = true;
@@ -131,7 +135,8 @@ namespace Rsolve.Modules
             upgrade.Click += async (s, e) =>
             {
                 upgrade.Enabled = false;
-                await Winget("upgrade --all --silent --accept-package-agreements --accept-source-agreements --disable-interactivity");
+                using (Operations.Begin("Mise à jour des logiciels"))
+                    await Winget("upgrade --all --silent --accept-package-agreements --accept-source-agreements --disable-interactivity");
                 WLog("Mises à jour terminées.");
                 upgrade.Enabled = true;
                 Reload();

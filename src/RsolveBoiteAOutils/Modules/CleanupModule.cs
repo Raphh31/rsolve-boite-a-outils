@@ -49,8 +49,8 @@ namespace Rsolve.Modules
             _page.Add(Ui.Label("Nettoyage", Theme.H1));
             _page.Add(Ui.Muted("Supprime ce qui ne sert plus. Les fichiers en cours d'utilisation sont simplement ignorés."));
 
-            Add("Fichiers temporaires de l'utilisateur", "Dossier TEMP de ta session.", Path.GetTempPath());
-            Add("Fichiers temporaires de Windows", "Dossier Windows\\Temp.", Path.Combine(Win, "Temp"));
+            Add("Fichiers temporaires de l'utilisateur", "Dossier TEMP de ta session. Les fichiers de moins de 24 h sont gardés (installation en cours).", Path.GetTempPath(), true);
+            Add("Fichiers temporaires de Windows", "Dossier Windows\\Temp. Les fichiers de moins de 24 h sont gardés (installation en cours).", Path.Combine(Win, "Temp"), true);
             Add("Cache de Windows Update", "Mises à jour déjà installées, téléchargées en double.", Path.Combine(Win, "SoftwareDistribution", "Download"));
             Add("Rapports d'erreurs Windows", "Rapports de plantage déjà envoyés ou inutiles.", Path.Combine(ProgData, "Microsoft", "Windows", "WER"));
             Add("Optimisation de la distribution", "Morceaux de mises à jour partagés avec d'autres PC.", Path.Combine(Win, "ServiceProfiles", "NetworkService", "AppData", "Local", "Microsoft", "Windows", "DeliveryOptimization", "Cache"));
@@ -98,7 +98,9 @@ namespace Rsolve.Modules
             {
                 dismBtn.Enabled = false;
                 _console.Clear();
-                var code = await Runner.RunAsync(Runner.Sys("dism.exe"), "/Online /Cleanup-Image /StartComponentCleanup", l => Safe(() => _console.AppendText(l + Environment.NewLine)));
+                int code;
+                using (Operations.Begin("Nettoyage des composants Windows"))
+                    code = await Runner.RunAsync(Runner.Sys("dism.exe"), "/Online /Cleanup-Image /StartComponentCleanup", l => Safe(() => _console.AppendText(l + Environment.NewLine)));
                 Safe(() => { _console.AppendText(code == 0 ? "Terminé." : "Terminé (code " + code + ")."); dismBtn.Enabled = true; });
             };
             dism.Controls.Add(Ui.Row(dismBtn));
@@ -114,15 +116,23 @@ namespace Rsolve.Modules
             _rescan.Click += async (s, e) => await MeasureAsync();
         }
 
-        void Add(string name, string hint, string dir)
+        /// <param name="temp">Dossier temporaire : on garde les fichiers récents et les dossiers de travail de la boîte à outils.</param>
+        void Add(string name, string hint, string dir, bool temp = false)
         {
             _targets.Add(new Target
             {
                 Name = name,
                 Hint = hint,
-                Measure = () => DirSize(dir),
-                Clean = () => EmptyDir(dir),
+                Measure = () => DirSize(dir, temp),
+                Clean = () => EmptyDir(dir, temp),
             });
+        }
+
+        /// <summary>Faut-il garder ce fichier d'un dossier temporaire ? (moins de 24 h : peut servir à une installation en cours)</summary>
+        static bool KeepTemp(string file)
+        {
+            try { return !SafetyRules.IsOldEnough(File.GetLastWriteTimeUtc(file), DateTime.UtcNow); }
+            catch { return true; }
         }
 
         public override async void OnFirstShow() => await MeasureAsync();
@@ -158,12 +168,15 @@ namespace Rsolve.Modules
             _clean.Enabled = false;
             _console.Clear();
             long freed = 0;
-            foreach (var t in selected)
+            using (Operations.Begin("Nettoyage"))
             {
-                var target = t;
-                var f = await Task.Run(() => { try { return target.Clean(); } catch { return 0L; } });
-                freed += f;
-                _console.AppendText(target.Name + " : " + Fmt.Size(f, false) + " libérés" + Environment.NewLine);
+                foreach (var t in selected)
+                {
+                    var target = t;
+                    var f = await Task.Run(() => { try { return target.Clean(); } catch { return 0L; } });
+                    freed += f;
+                    _console.AppendText(target.Name + " : " + Fmt.Size(f, false) + " libérés" + Environment.NewLine);
+                }
             }
             _console.AppendText("Total : " + Fmt.Size(freed, false) + " libérés." + Environment.NewLine);
             if (freed > 0) InterventionLog.Add("Nettoyage", HealthLevel.Good, Fmt.Size(freed, false) + " libérés (" + string.Join(", ", selected.Select(x => x.Name.ToLowerInvariant())) + ").");
@@ -186,7 +199,7 @@ namespace Rsolve.Modules
             catch { return true; } // dans le doute, on ne descend pas dedans
         }
 
-        static long DirSize(string dir)
+        static long DirSize(string dir, bool temp = false)
         {
             if (!Directory.Exists(dir)) return 0;
             long total = 0;
@@ -195,9 +208,14 @@ namespace Rsolve.Modules
             while (stack.Count > 0)
             {
                 var d = stack.Pop();
-                try { foreach (var f in Directory.GetFiles(d)) total += SafeLen(f); } catch { }
+                try { foreach (var f in Directory.GetFiles(d)) if (!temp || !KeepTemp(f)) total += SafeLen(f); } catch { }
                 // Les liens (jonctions, liens symboliques) ne sont pas suivis : ils peuvent pointer n'importe où
-                try { foreach (var s in Directory.GetDirectories(d)) if (!IsLink(s)) stack.Push(s); } catch { }
+                try
+                {
+                    foreach (var s in Directory.GetDirectories(d))
+                        if (!IsLink(s) && !(temp && SafetyRules.IsOwnWorkFolder(Path.GetFileName(s)))) stack.Push(s);
+                }
+                catch { }
             }
             return total;
         }
@@ -224,13 +242,13 @@ namespace Rsolve.Modules
         /// Sécurité : un lien (jonction) posé dans un dossier temporaire par un programme sans droits pourrait
         /// pointer vers des documents ou vers Windows. On supprime le lien lui-même sans jamais entrer dedans.
         /// </summary>
-        static long EmptyDir(string dir)
+        static long EmptyDir(string dir, bool temp = false)
         {
             if (!Directory.Exists(dir) || IsLink(dir)) return 0;
             // Jamais la racine d'un disque ni le dossier Windows lui-même
             var full = Path.GetFullPath(dir).TrimEnd('\\');
             if (full.Length <= 3 || string.Equals(full, Win.TrimEnd('\\'), StringComparison.OrdinalIgnoreCase)) return 0;
-            long freed = DeleteFiles(Files(dir));
+            long freed = DeleteFiles(Files(dir).Where(f => !temp || !KeepTemp(f)));
             string[] subs;
             try { subs = Directory.GetDirectories(dir); } catch { return freed; }
             foreach (var sub in subs)
@@ -240,7 +258,8 @@ namespace Rsolve.Modules
                     try { Directory.Delete(sub, false); } catch { }   // retire le lien, pas sa cible
                     continue;
                 }
-                freed += EmptyDir(sub);
+                if (temp && SafetyRules.IsOwnWorkFolder(Path.GetFileName(sub))) continue;   // travail en cours de la boîte à outils
+                freed += EmptyDir(sub, temp);
                 try { Directory.Delete(sub, false); } catch { }
             }
             return freed;

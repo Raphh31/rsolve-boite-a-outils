@@ -123,6 +123,10 @@ foreach ($c in $composants) {
     }
 }
 
+# Espace de travail en mémoire : 32 Mo par défaut, trop peu pour DISM (capture / restauration d'image)
+Info "Espace de travail WinPE : 512 Mo"
+& dism /Image:"$mount" /Set-ScratchSpace:512 | Out-Null
+
 Info "Langue, clavier AZERTY et fuseau horaire"
 & dism /Image:"$mount" /Set-AllIntl:fr-FR | Out-Null
 & dism /Image:"$mount" /Set-InputLocale:040c:0000040c | Out-Null

@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Diagnostics.Eventing.Reader;
 using System.IO;
 using System.Linq;
+using System.Management;
 using System.Net;
 using System.Reflection;
 using System.Text;
@@ -328,6 +329,23 @@ namespace Rsolve.Modules
                 catch { }
             }
 
+            // BitLocker : à savoir AVANT de toucher au BIOS, au TPM, à la carte mère ou aux disques
+            try { list.AddRange(BitLockerChecks()); } catch { }
+
+            // Points de restauration
+            if (!Env.IsWinPE)
+            {
+                try
+                {
+                    var last = RsolvePilotes.Services.BackupService.LastRestorePoint();
+                    list.Add(last.HasValue
+                        ? C("Points de restauration", HealthLevel.Good, "Dernier point de restauration le " + last.Value.ToString("dd/MM/yyyy à HH:mm") + ".")
+                        : C("Points de restauration", HealthLevel.Caution, "Aucun point de restauration (ou protection du système désactivée).",
+                            "Réparations > Créer un point de restauration, avant d'installer des pilotes ou de désinstaller des logiciels."));
+                }
+                catch { }
+            }
+
             // Batterie
             try
             {
@@ -386,6 +404,35 @@ namespace Rsolve.Modules
                         "Prévoir le passage à la version suivante depuis Windows Update.");
                 return C("Version de Windows", HealthLevel.Good, "Windows 11 " + display + ", mis à jour jusqu'au " + end.ToString("d MMMM yyyy", fr) + ".");
             }
+        }
+
+        /// <summary>État BitLocker des lecteurs (chiffrement, protection, verrouillage dans WinPE).</summary>
+        static IEnumerable<Check> BitLockerChecks()
+        {
+            var result = new List<Check>();
+            foreach (ManagementObject v in Wmi.Query("SELECT DriveLetter, ProtectionStatus, ConversionStatus FROM Win32_EncryptableVolume", @"root\CIMV2\Security\MicrosoftVolumeEncryption"))
+            {
+                var letter = Wmi.Str(v, "DriveLetter");
+                if (letter.Length == 0 || (Env.IsWinPE && letter.StartsWith("X", StringComparison.OrdinalIgnoreCase))) continue;
+                var protection = Wmi.Long(v, "ProtectionStatus") ?? 0;
+                var conversion = Wmi.Long(v, "ConversionStatus") ?? 0;
+                if (conversion == 0 && protection == 0) continue;   // pas chiffré
+
+                bool locked = false;
+                try { locked = Convert.ToInt64(v.InvokeMethod("GetLockStatus", null, null)?["LockStatus"] ?? 0) == 1; } catch { }
+
+                if (locked)
+                    result.Add(C("BitLocker " + letter, HealthLevel.Bad, letter + " est chiffré et verrouillé : ses fichiers sont illisibles tant qu'il n'est pas déverrouillé.",
+                        Env.IsWinPE ? "Outils WinPE > BitLocker > Déverrouiller, avec la clé de récupération (compte Microsoft du client : aka.ms/myrecoverykey)."
+                                    : "Déverrouiller le lecteur avec son mot de passe ou sa clé de récupération."));
+                else if (protection == 1)
+                    result.Add(C("BitLocker " + letter, HealthLevel.Unknown, letter + " est chiffré avec BitLocker" + (conversion == 2 ? " (chiffrement en cours)" : "") + ".",
+                        "Noter la clé de récupération AVANT toute mise à jour du BIOS, changement de carte mère, effacement du TPM ou déplacement du disque (compte Microsoft du client : aka.ms/myrecoverykey, ou « manage-bde -protectors -get " + letter + " »)."));
+                else
+                    result.Add(C("BitLocker " + letter, HealthLevel.Unknown, letter + " est chiffré mais la protection est suspendue" + (conversion == 2 ? " (chiffrement en cours)" : "") + ".",
+                        "Normal juste après une mise à jour du BIOS ; sinon, la reprendre dans « Gérer BitLocker » une fois l'intervention finie."));
+            }
+            return result;
         }
 
         static bool KeyExists(string path)
