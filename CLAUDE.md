@@ -4,11 +4,12 @@ Boîte à outils de dépannage Windows pour technicien, en **WinForms .NET Frame
 
 ## Organisation
 
-- `src/RsolveBoiteAOutils/Core/` : outils communs. `Runner` (lancer sfc, dism, diskpart… et lire leur sortie), `Wmi`, `Fmt` (formats français), `Env` (WinPE, dossiers de données), `InterventionLog` (journal de séance repris dans le rapport), `Operations` (opérations longues en cours), `SafetyRules` (règles de sécurité pures, testées).
+- `src/RsolveBoiteAOutils/Core/` : outils communs. `Runner` (lancer sfc, dism, diskpart… et lire leur sortie), `Wmi`, `Fmt` (formats français), `Env` (WinPE, dossiers de données), `InterventionLog` (journal de séance repris dans le rapport), `Operations` (opérations longues en cours), `SafetyRules` (règles de sécurité pures, testées), `Check` (un point vérifié, comparaison avant / après), `ClientFiles` + `ClientRules` (fiches clients par numéro de série, historique), `Footprint` (ce que l'appli installe, pour la Fin d'intervention), `WindowsUpdates` (mises à jour Windows par l'API officielle).
+- `Modules/PcChecks.cs` : toutes les vérifications du Bilan, une méthode par point (réutilisées par les scénarios). `Modules/Session.cs` : client, notes, premier et dernier bilan partagés entre Bilan, Scénarios et Fin d'intervention. `Modules/InterventionReport.cs` : le rapport HTML. `Modules/BackupJob.cs` : moteur de sauvegarde sans interface (module Sauvegarde et scénario « Avant réinstallation »).
 - `Disks/` : SMART/NVMe, score de santé, firmwares, test de surface et de vitesse, partitions (diskpart).
 - `Perf/` : capteurs LibreHardwareMonitor + PawnIO, overlay RTSS, benchmark PresentMon.
 - `Pilotes/` : moteur repris de Rsolve Pilotes (namespace `RsolvePilotes.*`) : Windows Update, Catalogue, sauvegardes, mise à jour de l'appli, `Security.cs` (dossiers temporaires protégés, signatures, empreintes).
-- `Modules/` : un écran par module (`ModuleView`), déclaré dans `UI/MainForm.cs` (`AddModule`, avec `winpe: false` si le module n'a pas de sens dans WinPE).
+- `Modules/` : un écran par module (`ModuleView`), déclaré dans `UI/MainForm.cs` (`AddModule`, avec `winpe: false` si le module n'a pas de sens dans WinPE), rangé dans un des blocs du menu (`AddSection` : Diagnostiquer, Réparer, Sauver et installer). `MainForm.Current.Open("Titre")` ouvre un autre module.
 - `UI/` : thème sombre Rsolve (`Theme`, `Card`, `RButton`, `VStack`, `Ui.*`), `Dialogs` (saisie, choix, confirmations).
 - `tests/Logique/` : tests de la logique pure, compilés en .NET 8 (liste des fichiers inclus dans `Logique.csproj`).
 - `winpe/Creer-cle-WinPE.ps1` : création de la clé WinPE (intégré dans l'exe comme ressource).
@@ -18,6 +19,7 @@ Boîte à outils de dépannage Windows pour technicien, en **WinForms .NET Frame
 - Textes de l'interface, commentaires et messages de commit **en français simple**, tutoiement, sans jargon inutile (le README et les modules montrent le ton).
 - Garder le style existant : `Ui.Label`, `Ui.Muted`, `Card`, `RButton`, `Dialogs.*`, `Safe(...)` pour revenir sur le fil de l'interface, `Log(...)` vers la console du module.
 - Ce qui est fait pendant la séance va dans `InterventionLog.Add(...)` (repris dans le rapport d'intervention).
+- Tout ce que l'appli installe sur le PC du client est noté avec `Footprint.Remember(...)` (seulement s'il n'y était pas avant) et doit pouvoir être retiré par la Fin d'intervention (`EndModule.Detect`).
 - Toute opération longue ou qui écrit sur un disque : `using (Operations.Begin("nom")) { … }` pour que la fermeture de la fenêtre demande confirmation.
 - Pas de nouvelle dépendance NuGet sans raison forte (un seul exe, DLL intégrées via `EmbeddedLibs`).
 - Toujours penser WinPE : pas de profil utilisateur, X: est un disque en mémoire, le Windows du client n'est ni « boot » ni « system ».

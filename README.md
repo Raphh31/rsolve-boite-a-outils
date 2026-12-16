@@ -11,9 +11,13 @@ Mise à jour intégrée : un bouton apparaît en bas du menu quand une nouvelle 
 
 ## Modules
 
+Le menu suit le déroulé d'un dépannage : **Bilan** et **Scénarios** pour commencer, puis trois blocs
+(**Diagnostiquer**, **Réparer**, **Sauver et installer**), et **Fin d'intervention** toujours en bas.
+
 | Module | Ce qu'il fait | WinPE |
 |---|---|---|
-| **Bilan** | Tour du PC en un clic, vert / orange / rouge : disques (avec alerte firmware), espace libre, RAM, **version de Windows encore supportée ou non**, activation, antivirus, mises à jour, redémarrage en attente, TPM et Secure Boot, **périphériques sans pilote**, **températures au repos**, **BitLocker** (chiffré, suspendu, verrouillé : noter la clé avant de toucher au BIOS), **points de restauration**, démarrage, plantages, batterie. **Journal de séance** rempli tout seul (tests de surface, de vitesse, de chauffe, benchmark, pilotes, nettoyage, réparations, sauvegarde) et **rapport d'intervention** client en HTML avec logo | Oui (partiel) |
+| **Bilan** | Tour du PC en un clic, vert / orange / rouge : disques (avec alerte firmware), espace libre, RAM, **version de Windows encore supportée ou non**, activation, antivirus, mises à jour, redémarrage en attente, TPM et Secure Boot, **périphériques sans pilote**, **températures au repos**, **BitLocker** (chiffré, suspendu, verrouillé : noter la clé avant de toucher au BIOS), **points de restauration**, démarrage, plantages, batterie. **Journal de séance** rempli tout seul (tests de surface, de vitesse, de chauffe, benchmark, pilotes, nettoyage, réparations, sauvegarde) et **rapport d'intervention** client en HTML avec logo. **Fiche du PC** retrouvée par son numéro de série (BIOS, sinon carte mère, sinon UUID) : nom du client et **passages précédents** reviennent tout seuls | Oui (partiel) |
+| **Scénarios** | Les situations de tous les jours en un clic, étapes décochables, résultat vert / orange / rouge par étape. **PC lent** : disques (santé, Windows sur disque dur), espace, RAM et programmes gourmands, processeur au repos, températures, démarrage, antivirus en double, redémarrage, mode d'alimentation, nettoyage sans risque, puis pistes classées. **PC neuf à préparer** : point de restauration, applis préinstallées retirées, logiciels de base (liste à choisir), pilotes sûrs, mises à jour Windows (sans changement de version), mise à jour des logiciels, nettoyage. **Avant réinstallation** : données de tous les comptes, pilotes, licence Windows (clé du BIOS), liste des logiciels + fichier `winget import` + logiciels payants à demander au client, imprimantes, Wi-Fi (sur accord), clé BitLocker, le tout dans un seul dossier avec un LISEZMOI | Non |
 | **Disques** | Santé façon Hard Disk Sentinel / CrystalDiskInfo : score, température, heures, données écrites, usure SSD, secteurs réalloués/instables, attributs SMART (SATA) et journal NVMe, partitions, rapport HTML. **Test de surface** en lecture seule (carte des temps de réponse, zones illisibles, test rapide). **Test de vitesse** façon CrystalDiskMark avec avis selon le type de disque. **Alerte firmware** pour les SSD connus pour un défaut grave (Samsung 980/990 PRO, WD SN770/SN580/SN5000, Crucial m4, 840 EVO) | Oui |
 | **Partitions** | Carte graphique des disques, changer la lettre, formater, agrandir, réduire, créer, supprimer, initialiser, effacer un disque, convertir le disque de Windows de MBR en GPT (mbr2gpt). Partitions de Windows protégées | Oui |
 | **Pilotes** | Moteur de Rsolve Pilotes : Windows Update, Catalogue Microsoft, pilotes manquants, carte graphique AMD/NVIDIA/Intel, carte mère, sauvegarde avant installation. Ignorer une version ou un périphérique (clic droit), **retour à une version précédente**, sauvegarde / restauration de tous les pilotes (avant réinstallation), historique | Non |
@@ -21,12 +25,13 @@ Mise à jour intégrée : un bouton apparaît en bas du menu quand une nouvelle 
 | **Sauvegarde** | Données du client avant réinstallation : dossiers perso, **OneDrive (tous les comptes, Bureau/Documents redirigés détectés)** sans télécharger les fichiers en ligne, profils des navigateurs, **messagerie et notes** (Outlook .pst, signatures, Thunderbird, Pense-bêtes), Wi-Fi, liste des logiciels. **Dossiers hors des emplacements habituels** (C:\Photos, Users\nom\Projets…) signalés ou copiés. Restauration dans le nouveau compte | Oui |
 | **Image et clonage** | Capture d'une partition en .wim (avec contrôle de la place) et restauration (DISM + bcdboot, choix de l'édition pour un install.wim d'ISO Windows), clonage disque à disque secteur par secteur qui relit les zones abîmées secteur par secteur pour en perdre le moins possible | Oui (conseillé) |
 | **Plantages** | Écrans bleus (codes expliqués), arrêts brutaux, erreurs disque, matérielles (WHEA) et du pilote graphique, logiciels qui plantent, minidumps, pistes de résolution | Oui (journaux du Windows installé) |
-| **Réparations** | **Point de restauration** en un clic (active la protection du système si besoin), SFC, DISM RestoreHealth, réinitialisation Windows Update et réseau, analyse du disque. WinPE : réparation du démarrage (bcdboot), SFC hors ligne, choix du Windows s'il y en a plusieurs | Oui |
+| **Réparations** | **Point de restauration** en un clic (active la protection du système si besoin), SFC, DISM RestoreHealth, réinitialisation Windows Update et réseau, **analyse antivirus Microsoft Defender** (rapide, complète, hors ligne avec redémarrage, menaces listées), **file d'impression débloquée**, analyse du disque. WinPE : réparation du démarrage (bcdboot), SFC hors ligne, choix du Windows s'il y en a plusieurs | Oui |
 | **Nettoyage** | Temporaires (ceux de moins de 24 h sont gardés, comme le fait Windows), cache Windows Update, rapports d'erreurs, miniatures, corbeille, Windows.old, nettoyage des composants | Non |
 | **Démarrage** | Programmes au démarrage, activation / désactivation | Non |
 | **Logiciels** | Logiciels installés, repérage des inutiles, désinstallation. **Pack d'installation winget** (Chrome, 7-Zip, VLC…), mise à jour de tous les logiciels, retrait des applis préinstallées (Candy Crush, TikTok…) | Non |
 | **Réseau** | Cartes réseau, **qualité du Wi-Fi** (signal, bande, débit négocié), diagnostic pas à pas (box, internet, DNS, HTTPS), test de débit descendant et montant sur 4 connexions | Oui |
 | **Système** | Infos du PC, clé Windows du BIOS et activation, santé batterie, test mémoire, analyse Defender | Partiel |
+| **Fin d'intervention** | Retire ce que la boîte à outils a laissé sur le PC : **PawnIO et RTSS seulement s'ils ont été installés pendant ton passage** (déjà présents avant : laissés), outils téléchargés hors de la clé, dossiers de travail, clé Rsolve du registre. Refait un bilan pour l'état au départ, puis range le **rapport final** (avec « ce qui s'est amélioré ») dans la fiche du client. Contrôle du chiffrement de la clé | Oui |
 | **Clé WinPE / Outils WinPE** | Sous Windows : prépare le script de création de la clé. Dans WinPE : invite de commandes, bloc-notes, registre, clavier AZERTY, réseau, charger un pilote (drvload), injecter des pilotes dans le Windows installé, BitLocker (état, déverrouillage), redémarrer / éteindre | Oui |
 
 ## Créer la clé WinPE
@@ -55,6 +60,15 @@ Composants ajoutés : WMI, .NET, Scripting, PowerShell, StorageWMI, DismCmdlets,
 - Fermer la boîte à outils pendant un clonage, une image, un formatage, une sauvegarde ou une réparation demande une confirmation.
 - La mise à jour intégrée refuse une version sans empreinte SHA-256 publiée ; une signature « Microsoft » ou « Intel » doit avoir ce nom au début du certificat (pas seulement le contenir).
 - Les points de restauration lèvent la limite « un par 24 h » de Windows le temps de l'appel seulement, puis remettent le réglage d'origine.
+- Ce que l'appli installe (PawnIO, RTSS) est noté au moment de l'installation : la Fin d'intervention ne retire que ça. Le désinstalleur de PawnIO n'est lancé que s'il est dans Program Files et signé ; celui de RTSS seulement depuis Program Files.
+- Les scénarios n'installent que des pilotes signés et clairement plus récents, après point de restauration et sauvegarde des pilotes remplacés ; les mises à jour Windows laissent de côté les changements de version.
+- « Avant réinstallation » : les mots de passe Wi-Fi (en clair) ne sont copiés que si tu coches l'étape ; la clé BitLocker n'est écrite que dans le dossier de sauvegarde choisi, avec la consigne de la supprimer après.
+
+## Fiches clients
+
+- Rangées dans `Clients\<numéro de série>\` à côté de l'exe : `fiche.txt` (client, fabricant, modèle), `historique.txt` (un passage par ligne) et les rapports. Un seul passage par séance : un nouveau rapport remplace celui de la même séance.
+- Les numéros de série « bidon » des PC montés (`To be filled by O.E.M.`, `Default string`, que des zéros…) sont reconnus et remplacés par celui de la carte mère ou l'UUID.
+- Ce sont des données personnelles : la Fin d'intervention et le Bilan disent si le lecteur est **chiffré avec BitLocker**. Une clé WinPE ne doit pas être chiffrée (elle ne démarrerait plus) : « Changer de dossier » range les fiches sur une deuxième clé chiffrée et y déplace les fiches existantes.
 
 ## Lecture de la santé des disques
 
@@ -76,7 +90,7 @@ Composants ajoutés : WMI, .NET, Scripting, PowerShell, StorageWMI, DismCmdlets,
 
 ## Tests automatiques
 
-`tests/Logique` vérifie la logique pure (calculs du benchmark, lecture des CSV PresentMon, avis en clair, overlay RTSS, règles firmware, score de santé, avis du test de vitesse, règles de sécurité : éditeurs de signature, empreintes, nettoyage, partitions, dossiers à sauvegarder). Ils tournent à chaque compilation sur GitHub : si un test échoue, aucune release n'est publiée.
+`tests/Logique` vérifie la logique pure (calculs du benchmark, lecture des CSV PresentMon, avis en clair, overlay RTSS, règles firmware, score de santé, avis du test de vitesse, règles de sécurité : éditeurs de signature, empreintes, nettoyage, partitions, dossiers à sauvegarder ; fiches clients : numéros de série, noms de dossier, historique, commandes de désinstallation ; comparaison avant / après des bilans). Ils tournent à chaque compilation sur GitHub : si un test échoue, aucune release n'est publiée.
 
 Les branches autres que `main` sont aussi vérifiées (tests + compilation Windows, workflow « Vérification ») sans publier de release ; l'exe compilé est téléchargeable 7 jours dans l'onglet Actions pour l'essayer avant de fusionner.
 
