@@ -84,6 +84,20 @@ namespace Rsolve.UI
             return null;
         }
 
+        /// <summary>Liste de cases à cocher. Retourne l'état des cases, ou null si annulé.</summary>
+        public static bool[] Checklist(IWin32Window owner, string title, string message, (string label, bool on)[] items)
+        {
+            using (var f = Base(title, out var body, out _, out _, 520))
+            {
+                body.Controls.Add(Ui.Label(message, Theme.Body, Theme.Text, true));
+                var flow = new FlowLayoutPanel { AutoSize = true, BackColor = Color.Transparent, WrapContents = true, MaximumSize = new Size(470, 0), Margin = new Padding(0, 6, 0, 6) };
+                var boxes = items.Select(i => Ui.Check(i.label, i.on)).ToArray();
+                foreach (var b in boxes) { b.Width = 225; b.AutoSize = false; b.Height = 26; flow.Controls.Add(b); }
+                body.Controls.Add(flow);
+                return f.ShowDialog(owner) == DialogResult.OK ? boxes.Select(b => b.Checked).ToArray() : null;
+            }
+        }
+
         public static bool Confirm(IWin32Window owner, string message, bool danger = false)
             => MessageBox.Show(owner, message, "Rsolve", MessageBoxButtons.YesNo, danger ? MessageBoxIcon.Warning : MessageBoxIcon.Question) == DialogResult.Yes;
 

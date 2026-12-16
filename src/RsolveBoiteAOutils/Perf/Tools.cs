@@ -85,6 +85,8 @@ namespace Rsolve.Perf
             // Dossier protégé : personne ne peut remplacer l'installeur entre la vérification et le lancement
             var dir = SecureTemp.NewDirectory("rsolve-pawnio");
             var file = Path.Combine(dir, "PawnIO_setup.exe");
+            // Absent avant notre passage : on le note pour le retirer à la Fin d'intervention
+            var wasAbsent = InstalledVersion() == null;
             try
             {
                 log?.Invoke("Téléchargement de PawnIO depuis le dépôt officiel…");
@@ -100,6 +102,7 @@ namespace Rsolve.Perf
                     if (!p.HasExited) return "L'installation de PawnIO ne répond plus.";
                     var v = InstalledVersion();
                     if (v == null) return "PawnIO ne s'est pas installé (code " + p.ExitCode + ").";
+                    if (wasAbsent) Footprint.Remember(Footprint.PawnIO);
                     log?.Invoke("PawnIO " + v + " installé.");
                     return null;
                 }
@@ -112,6 +115,48 @@ namespace Rsolve.Perf
             {
                 SecureTemp.Delete(dir);
             }
+        }
+
+        /// <summary>
+        /// Désinstalle PawnIO avec son propre désinstalleur (celui noté dans le registre, signé), sans fenêtre.
+        /// Les capteurs doivent être arrêtés avant (le pilote serait encore ouvert).
+        /// Retourne null si c'est fait, sinon le message à afficher. reboot : un redémarrage finira le retrait.
+        /// </summary>
+        public static string Uninstall(out bool reboot)
+        {
+            reboot = false;
+            string command = null;
+            foreach (var view in new[] { RegistryView.Registry64, RegistryView.Registry32 })
+            {
+                try
+                {
+                    using (var hk = RegistryKey.OpenBaseKey(RegistryHive.LocalMachine, view))
+                    using (var k = hk.OpenSubKey(@"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\PawnIO"))
+                        command = command ?? k?.GetValue("UninstallString") as string;
+                }
+                catch { }
+            }
+            var exe = ClientRules.ExeOfCommand(command);
+            if (exe == null || !File.Exists(exe)) return "désinstalleur de PawnIO introuvable : à retirer depuis Paramètres > Applications.";
+            // Le désinstalleur tourne en administrateur : il doit être installé dans Program Files et signé
+            var pf = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles);
+            var pf86 = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86);
+            bool InDir(string d) => !string.IsNullOrEmpty(d) && Path.GetFullPath(exe).StartsWith(d.TrimEnd('\\') + "\\", StringComparison.OrdinalIgnoreCase);
+            if (!InDir(pf) && !InDir(pf86) && !InDir(Environment.GetEnvironmentVariable("ProgramW6432"))) return "désinstalleur de PawnIO hors de Program Files, non lancé par sécurité.";
+            if (!Authenticode.IsValid(exe)) return "désinstalleur de PawnIO sans signature valide, non lancé par sécurité.";
+            try
+            {
+                using (var p = Process.Start(new ProcessStartInfo(exe, "-uninstall -silent") { UseShellExecute = false, CreateNoWindow = true, WorkingDirectory = Path.GetDirectoryName(exe) }))
+                {
+                    if (!p.WaitForExit(180000)) return "le désinstalleur de PawnIO ne répond plus.";
+                    reboot = p.ExitCode == 3010;
+                    if (p.ExitCode != 0 && p.ExitCode != 3010) return "le désinstalleur de PawnIO a échoué (code " + p.ExitCode + ").";
+                }
+            }
+            catch (Exception ex) { return "désinstallation de PawnIO impossible : " + ex.Message; }
+            if (InstalledVersion() != null && !reboot) return "PawnIO est toujours installé après le désinstalleur.";
+            Footprint.Forget(Footprint.PawnIO);
+            return null;
         }
     }
 }

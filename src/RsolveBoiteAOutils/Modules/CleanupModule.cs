@@ -49,35 +49,7 @@ namespace Rsolve.Modules
             _page.Add(Ui.Label("Nettoyage", Theme.H1));
             _page.Add(Ui.Muted("Supprime ce qui ne sert plus. Les fichiers en cours d'utilisation sont simplement ignorés."));
 
-            Add("Fichiers temporaires de l'utilisateur", "Dossier TEMP de ta session. Les fichiers de moins de 24 h sont gardés (installation en cours).", Path.GetTempPath(), true);
-            Add("Fichiers temporaires de Windows", "Dossier Windows\\Temp. Les fichiers de moins de 24 h sont gardés (installation en cours).", Path.Combine(Win, "Temp"), true);
-            Add("Cache de Windows Update", "Mises à jour déjà installées, téléchargées en double.", Path.Combine(Win, "SoftwareDistribution", "Download"));
-            Add("Rapports d'erreurs Windows", "Rapports de plantage déjà envoyés ou inutiles.", Path.Combine(ProgData, "Microsoft", "Windows", "WER"));
-            Add("Optimisation de la distribution", "Morceaux de mises à jour partagés avec d'autres PC.", Path.Combine(Win, "ServiceProfiles", "NetworkService", "AppData", "Local", "Microsoft", "Windows", "DeliveryOptimization", "Cache"));
-            _targets.Add(new Target
-            {
-                Name = "Miniatures des images",
-                Hint = "Aperçus d'images de l'Explorateur, recréés automatiquement.",
-                Measure = () => Files(Path.Combine(Local, "Microsoft", "Windows", "Explorer"), "thumbcache_*.db").Sum(f => SafeLen(f)),
-                Clean = () => DeleteFiles(Files(Path.Combine(Local, "Microsoft", "Windows", "Explorer"), "thumbcache_*.db")),
-            });
-            _targets.Add(new Target
-            {
-                Name = "Corbeille",
-                Hint = "Fichiers supprimés de tous les disques.",
-                Measure = RecycleBinSize,
-                Clean = EmptyRecycleBin,
-                DefaultOn = false,
-            });
-            _targets.Add(new Target
-            {
-                Name = "Ancienne installation de Windows (Windows.old)",
-                Hint = "Copie de l'ancien Windows après une mise à jour majeure. La supprimer empêche de revenir en arrière.",
-                Measure = () => DirSize(Path.Combine(SysDrive, "Windows.old")),
-                Clean = DeleteWindowsOld,
-                DefaultOn = false,
-                Confirm = "Supprimer Windows.old ? Tu ne pourras plus revenir à la version précédente de Windows.",
-            });
+            _targets.AddRange(BuildTargets());
 
             foreach (var t in _targets)
             {
@@ -116,16 +88,64 @@ namespace Rsolve.Modules
             _rescan.Click += async (s, e) => await MeasureAsync();
         }
 
-        /// <param name="temp">Dossier temporaire : on garde les fichiers récents et les dossiers de travail de la boîte à outils.</param>
-        void Add(string name, string hint, string dir, bool temp = false)
+        /// <summary>Ce que le module sait nettoyer (les cases cochées par défaut sont sans risque).</summary>
+        static List<Target> BuildTargets()
         {
-            _targets.Add(new Target
+            var list = new List<Target>();
+            // Dossier temporaire : on garde les fichiers récents et les dossiers de travail de la boîte à outils
+            void Add(string name, string hint, string dir, bool temp = false)
+                => list.Add(new Target { Name = name, Hint = hint, Measure = () => DirSize(dir, temp), Clean = () => EmptyDir(dir, temp) });
+
+            Add("Fichiers temporaires de l'utilisateur", "Dossier TEMP de ta session. Les fichiers de moins de 24 h sont gardés (installation en cours).", Path.GetTempPath(), true);
+            Add("Fichiers temporaires de Windows", "Dossier Windows\\Temp. Les fichiers de moins de 24 h sont gardés (installation en cours).", Path.Combine(Win, "Temp"), true);
+            Add("Cache de Windows Update", "Mises à jour déjà installées, téléchargées en double.", Path.Combine(Win, "SoftwareDistribution", "Download"));
+            Add("Rapports d'erreurs Windows", "Rapports de plantage déjà envoyés ou inutiles.", Path.Combine(ProgData, "Microsoft", "Windows", "WER"));
+            Add("Optimisation de la distribution", "Morceaux de mises à jour partagés avec d'autres PC.", Path.Combine(Win, "ServiceProfiles", "NetworkService", "AppData", "Local", "Microsoft", "Windows", "DeliveryOptimization", "Cache"));
+            list.Add(new Target
             {
-                Name = name,
-                Hint = hint,
-                Measure = () => DirSize(dir, temp),
-                Clean = () => EmptyDir(dir, temp),
+                Name = "Miniatures des images",
+                Hint = "Aperçus d'images de l'Explorateur, recréés automatiquement.",
+                Measure = () => Files(Path.Combine(Local, "Microsoft", "Windows", "Explorer"), "thumbcache_*.db").Sum(f => SafeLen(f)),
+                Clean = () => DeleteFiles(Files(Path.Combine(Local, "Microsoft", "Windows", "Explorer"), "thumbcache_*.db")),
             });
+            list.Add(new Target
+            {
+                Name = "Corbeille",
+                Hint = "Fichiers supprimés de tous les disques.",
+                Measure = RecycleBinSize,
+                Clean = EmptyRecycleBin,
+                DefaultOn = false,
+            });
+            list.Add(new Target
+            {
+                Name = "Ancienne installation de Windows (Windows.old)",
+                Hint = "Copie de l'ancien Windows après une mise à jour majeure. La supprimer empêche de revenir en arrière.",
+                Measure = () => DirSize(Path.Combine(SysDrive, "Windows.old")),
+                Clean = DeleteWindowsOld,
+                DefaultOn = false,
+                Confirm = "Supprimer Windows.old ? Tu ne pourras plus revenir à la version précédente de Windows.",
+            });
+            return list;
+        }
+
+        /// <summary>
+        /// Nettoyage sans risque pour les scénarios : uniquement ce qui est coché par défaut et ne demande pas de
+        /// confirmation (ni corbeille, ni Windows.old). Retourne la place libérée.
+        /// </summary>
+        public static long QuickClean(Action<string> log)
+        {
+            long freed = 0;
+            var done = new List<string>();
+            foreach (var t in BuildTargets().Where(x => x.DefaultOn && x.Confirm == null))
+            {
+                long f = 0;
+                try { f = t.Clean(); } catch { }
+                freed += f;
+                done.Add(t.Name.ToLowerInvariant());
+                log?.Invoke(t.Name + " : " + Fmt.Size(f, false) + " libérés");
+            }
+            if (freed > 0) InterventionLog.Add("Nettoyage", HealthLevel.Good, Fmt.Size(freed, false) + " libérés (" + string.Join(", ", done) + ").");
+            return freed;
         }
 
         /// <summary>Faut-il garder ce fichier d'un dossier temporaire ? (moins de 24 h : peut servir à une installation en cours)</summary>

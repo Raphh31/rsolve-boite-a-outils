@@ -76,7 +76,7 @@ namespace Rsolve.Modules
 
         // ---------- Installation et mise à jour via winget ----------
 
-        static readonly (string id, string name, bool on)[] Pack =
+        public static readonly (string id, string name, bool on)[] Pack =
         {
             ("Google.Chrome", "Google Chrome", true),
             ("Mozilla.Firefox", "Firefox", false),
@@ -124,8 +124,7 @@ namespace Rsolve.Modules
                     foreach (var id in ids)
                     {
                         WLog("— Installation de " + id);
-                        // --source winget : dépôt officiel uniquement (sans le Microsoft Store, qui demande parfois une connexion)
-                        await Winget("install --id " + id + " -e --source winget --silent --accept-package-agreements --accept-source-agreements --disable-interactivity");
+                        await WingetInstall(id, WLog);
                     }
                 }
                 WLog("Installation terminée.");
@@ -136,7 +135,7 @@ namespace Rsolve.Modules
             {
                 upgrade.Enabled = false;
                 using (Operations.Begin("Mise à jour des logiciels"))
-                    await Winget("upgrade --all --silent --accept-package-agreements --accept-source-agreements --disable-interactivity");
+                    await WingetUpgradeAll(WLog);
                 WLog("Mises à jour terminées.");
                 upgrade.Enabled = true;
                 Reload();
@@ -149,23 +148,37 @@ namespace Rsolve.Modules
 
         void WLog(string s) => Safe(() => _wingetLog.AppendText(s + Environment.NewLine));
 
-        async System.Threading.Tasks.Task Winget(string args)
+        System.Threading.Tasks.Task<int> Winget(string args) => WingetAsync(args, WLog);
+
+        /// <summary>
+        /// Lance winget et transmet sa sortie (sans les barres de progression animées).
+        /// Retourne le code de sortie : 9009 si winget est absent.
+        /// </summary>
+        public static async System.Threading.Tasks.Task<int> WingetAsync(string args, Action<string> log)
         {
             // winget est un alias d'appli : on passe par cmd pour qu'il soit trouvé
             var code = await Runner.RunAsync(Runner.Sys("cmd.exe"), "/c winget " + args, l =>
             {
-                // On masque les barres de progression animées de winget
                 var t = l.Trim();
                 if (t.Length == 0 || t.All(ch => "-\\|/█▒░ ".IndexOf(ch) >= 0) || t.Contains("██")) return;
-                WLog(t);
+                log?.Invoke(t);
             }, System.Text.Encoding.UTF8);
-            if (code == 9009) WLog("winget introuvable : installe « Programme d'installation d'application » depuis le Microsoft Store (Windows 10 1809 minimum).");
-            else if (code != 0) WLog("winget a terminé avec le code " + code + " (0x" + code.ToString("X8") + ").");
+            if (code == 9009) log?.Invoke("winget introuvable : installe « Programme d'installation d'application » depuis le Microsoft Store (Windows 10 1809 minimum).");
+            else if (code != 0) log?.Invoke("winget a terminé avec le code " + code + " (0x" + code.ToString("X8") + ").");
+            return code;
         }
+
+        /// <summary>Installe un logiciel du dépôt officiel winget, en silence.</summary>
+        public static System.Threading.Tasks.Task<int> WingetInstall(string id, Action<string> log)
+            // --source winget : dépôt officiel uniquement (sans le Microsoft Store, qui demande parfois une connexion)
+            => WingetAsync("install --id " + id + " -e --source winget --silent --accept-package-agreements --accept-source-agreements --disable-interactivity", log);
+
+        public static System.Threading.Tasks.Task<int> WingetUpgradeAll(Action<string> log)
+            => WingetAsync("upgrade --all --silent --accept-package-agreements --accept-source-agreements --disable-interactivity", log);
 
         // ---------- Applis préinstallées (Microsoft Store) ----------
 
-        static readonly (string pattern, string name)[] Bloat =
+        public static readonly (string pattern, string name)[] Bloat =
         {
             ("king.com.*", "Jeux King (Candy Crush…)"),
             ("*Disney*", "Disney+"),
@@ -203,26 +216,35 @@ namespace Rsolve.Modules
             var remove = new RButton("Retirer celles qui sont présentes", true);
             remove.Click += async (s, e) =>
             {
-                var patterns = boxes.Where(x => x.box.Checked).Select(x => "'" + x.pattern + "'").ToList();
+                var patterns = boxes.Where(x => x.box.Checked).Select(x => x.pattern).ToList();
                 if (patterns.Count == 0) return;
                 if (!Dialogs.Confirm(FindForm(), "Retirer les applis cochées qui sont installées ?")) return;
                 remove.Enabled = false;
-                // Retrait pour tous les comptes + retrait du « provisionnement » (sinon elles reviennent pour chaque nouveau compte).
-                // Script passé en Base64 (-EncodedCommand) : aucun souci de guillemets.
-                var script = "$ErrorActionPreference='SilentlyContinue'; $p=@(" + string.Join(",", patterns) + "); " +
-                             "foreach($x in $p){ " +
-                             "Get-AppxPackage -AllUsers -Name $x | ForEach-Object { Write-Output ('Retrait : ' + $_.Name); " +
-                             "try { Remove-AppxPackage -Package $_.PackageFullName -AllUsers -ErrorAction Stop } catch { Remove-AppxPackage -Package $_.PackageFullName } }; " +
-                             "Get-AppxProvisionedPackage -Online | Where-Object { $_.DisplayName -like $x } | ForEach-Object { Write-Output ('Plus installée pour les nouveaux comptes : ' + $_.DisplayName); " +
-                             "Remove-AppxProvisionedPackage -Online -PackageName $_.PackageName | Out-Null } }; Write-Output 'Terminé.'";
-                var encoded = Convert.ToBase64String(System.Text.Encoding.Unicode.GetBytes(script));
-                await Runner.RunAsync(Runner.Sys(@"WindowsPowerShell\v1.0\powershell.exe"), "-NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand " + encoded,
-                    l => Safe(() => _appxLog.AppendText(l + Environment.NewLine)));
+                await RemoveAppxAsync(patterns, l => Safe(() => _appxLog.AppendText(l + Environment.NewLine)));
                 remove.Enabled = true;
             };
             c.Controls.Add(Ui.Row(remove));
             c.Controls.Add(_appxLog);
             return c;
+        }
+
+        /// <summary>
+        /// Retire des applis du Store pour tous les comptes, et leur « provisionnement » (sinon elles reviennent
+        /// pour chaque nouveau compte). Les motifs viennent de la liste Bloat (jamais d'une saisie libre).
+        /// </summary>
+        public static System.Threading.Tasks.Task<int> RemoveAppxAsync(IEnumerable<string> patterns, Action<string> log)
+        {
+            // Motifs entre apostrophes PowerShell : une apostrophe dans un motif est doublée
+            var list = patterns.Select(p => "'" + p.Replace("'", "''") + "'").ToList();
+            // Script passé en Base64 (-EncodedCommand) : aucun souci de guillemets.
+            var script = "$ErrorActionPreference='SilentlyContinue'; $p=@(" + string.Join(",", list) + "); " +
+                         "foreach($x in $p){ " +
+                         "Get-AppxPackage -AllUsers -Name $x | ForEach-Object { Write-Output ('Retrait : ' + $_.Name); " +
+                         "try { Remove-AppxPackage -Package $_.PackageFullName -AllUsers -ErrorAction Stop } catch { Remove-AppxPackage -Package $_.PackageFullName } }; " +
+                         "Get-AppxProvisionedPackage -Online | Where-Object { $_.DisplayName -like $x } | ForEach-Object { Write-Output ('Plus installée pour les nouveaux comptes : ' + $_.DisplayName); " +
+                         "Remove-AppxProvisionedPackage -Online -PackageName $_.PackageName | Out-Null } }; Write-Output 'Terminé.'";
+            var encoded = Convert.ToBase64String(System.Text.Encoding.Unicode.GetBytes(script));
+            return Runner.RunAsync(Runner.Sys(@"WindowsPowerShell\v1.0\powershell.exe"), "-NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand " + encoded, log);
         }
 
         public override void OnFirstShow() => Reload();

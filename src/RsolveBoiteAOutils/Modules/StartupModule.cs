@@ -12,7 +12,7 @@ namespace Rsolve.Modules
     /// <summary>Programmes lancés au démarrage, avec activation / désactivation comme le Gestionnaire des tâches.</summary>
     public class StartupModule : ModuleView
     {
-        class Entry
+        public class Entry
         {
             public string Name;
             public string Command;
@@ -70,15 +70,22 @@ namespace Rsolve.Modules
             Reload();
         }
 
+        /// <summary>Tout ce qui se lance à l'ouverture de session (registre et dossiers Démarrage), activé ou non.</summary>
+        public static List<Entry> ReadAll()
+        {
+            var list = new List<Entry>();
+            ReadRun(list, RegistryHive.CurrentUser, RegistryView.Default, "Run", "Utilisateur (registre)");
+            ReadRun(list, RegistryHive.LocalMachine, RegistryView.Registry64, "Run", "Tous les utilisateurs (registre)");
+            if (Environment.Is64BitOperatingSystem)
+                ReadRun(list, RegistryHive.LocalMachine, RegistryView.Registry32, "Run32", "Tous les utilisateurs (32 bits)");
+            ReadFolder(list, Environment.GetFolderPath(Environment.SpecialFolder.Startup), RegistryHive.CurrentUser, "Dossier Démarrage (utilisateur)");
+            ReadFolder(list, Environment.GetFolderPath(Environment.SpecialFolder.CommonStartup), RegistryHive.LocalMachine, "Dossier Démarrage (tous)");
+            return list;
+        }
+
         void Reload()
         {
-            _entries = new List<Entry>();
-            ReadRun(RegistryHive.CurrentUser, RegistryView.Default, "Run", "Utilisateur (registre)");
-            ReadRun(RegistryHive.LocalMachine, RegistryView.Registry64, "Run", "Tous les utilisateurs (registre)");
-            if (Environment.Is64BitOperatingSystem)
-                ReadRun(RegistryHive.LocalMachine, RegistryView.Registry32, "Run32", "Tous les utilisateurs (32 bits)");
-            ReadFolder(Environment.GetFolderPath(Environment.SpecialFolder.Startup), RegistryHive.CurrentUser, "Dossier Démarrage (utilisateur)");
-            ReadFolder(Environment.GetFolderPath(Environment.SpecialFolder.CommonStartup), RegistryHive.LocalMachine, "Dossier Démarrage (tous)");
+            _entries = ReadAll();
 
             _grid.Rows.Clear();
             foreach (var e in _entries.OrderBy(x => x.Name))
@@ -91,7 +98,7 @@ namespace Rsolve.Modules
             _count.Text = _entries.Count + " programme(s) au démarrage, dont " + _entries.Count(x => x.Enabled) + " activé(s).";
         }
 
-        void ReadRun(RegistryHive hive, RegistryView view, string approvedKey, string where)
+        static void ReadRun(List<Entry> list, RegistryHive hive, RegistryView view, string approvedKey, string where)
         {
             try
             {
@@ -114,14 +121,14 @@ namespace Rsolve.Modules
                         };
                         e.Enabled = IsEnabled(e);
                         e.FilePath = ExtractPath(e.Command);
-                        _entries.Add(e);
+                        list.Add(e);
                     }
                 }
             }
             catch { }
         }
 
-        void ReadFolder(string dir, RegistryHive hive, string where)
+        static void ReadFolder(List<Entry> list, string dir, RegistryHive hive, string where)
         {
             try
             {
@@ -140,7 +147,7 @@ namespace Rsolve.Modules
                         FilePath = f,
                     };
                     e.Enabled = IsEnabled(e);
-                    _entries.Add(e);
+                    list.Add(e);
                 }
             }
             catch { }
@@ -176,7 +183,7 @@ namespace Rsolve.Modules
             }
             catch (Exception ex)
             {
-                MessageBox.Show("Modification impossible : " + ex.Message, "Rsolve", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                MessageBox.Show(FindForm(), "Modification impossible : " + ex.Message, "Rsolve", MessageBoxButtons.OK, MessageBoxIcon.Warning);
             }
         }
 
@@ -186,7 +193,7 @@ namespace Rsolve.Modules
             if (!string.IsNullOrEmpty(e.FilePath) && File.Exists(e.FilePath))
                 Runner.Open("explorer.exe", "/select,\"" + e.FilePath + "\"");
             else
-                MessageBox.Show("Fichier introuvable : " + e.Command, "Rsolve");
+                MessageBox.Show(FindForm(), "Fichier introuvable : " + e.Command, "Rsolve");
         }
 
         static string ExtractPath(string cmd)

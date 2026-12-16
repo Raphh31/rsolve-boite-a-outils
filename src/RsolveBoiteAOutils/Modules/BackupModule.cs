@@ -26,18 +26,7 @@ namespace Rsolve.Modules
             public CheckBox Box;
         }
 
-        static readonly Item[] Folders =
-        {
-            new Item { Name = "Bureau", RelPath = "Desktop" },
-            new Item { Name = "Documents", RelPath = "Documents" },
-            new Item { Name = "Images", RelPath = "Pictures" },
-            new Item { Name = "Musique", RelPath = "Music" },
-            new Item { Name = "Vidéos", RelPath = "Videos" },
-            new Item { Name = "Téléchargements", RelPath = "Downloads" },
-            new Item { Name = "OneDrive (fichiers présents sur le PC)", RelPath = "OneDrive", On = false },
-        };
-
-        static readonly string[] SkipProfiles = { "Public", "Default", "Default User", "All Users", "defaultuser0", "WDAGUtilityAccount" };
+        readonly Item[] Folders = BackupJob.StandardFolders.Select(f => new Item { Name = f.Name, RelPath = f.RelPath, On = f.On }).ToArray();
 
         readonly ScrollPage _page = new ScrollPage();
         readonly ComboBox _windows = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = 320, BackColor = Theme.Surface2, ForeColor = Theme.Text, FlatStyle = FlatStyle.Flat };
@@ -130,25 +119,9 @@ namespace Rsolve.Modules
 
         public override void OnFirstShow()
         {
-            foreach (var root in FindWindows()) _windows.Items.Add(root);
+            foreach (var root in BackupJob.FindWindows()) _windows.Items.Add(root);
             if (_windows.Items.Count > 0) _windows.SelectedIndex = 0;
             if (Env.IsWinPE) { _wifi.Checked = false; _wifi.Enabled = false; }
-        }
-
-        /// <summary>Lecteurs contenant un Windows (le Windows en cours, ou ceux trouvés depuis WinPE).</summary>
-        static List<string> FindWindows()
-        {
-            var list = new List<string>();
-            foreach (var d in DriveInfo.GetDrives().Where(x => x.IsReady && x.DriveType == DriveType.Fixed))
-            {
-                var root = d.RootDirectory.FullName;
-                if (Env.IsWinPE && root.StartsWith("X", StringComparison.OrdinalIgnoreCase)) continue;
-                if (Directory.Exists(Path.Combine(root, "Users")) && Directory.Exists(Path.Combine(root, "Windows", "System32")))
-                    list.Add(root);
-            }
-            var sys = Path.GetPathRoot(Environment.GetFolderPath(Environment.SpecialFolder.Windows));
-            if (!Env.IsWinPE && list.Remove(sys)) list.Insert(0, sys);
-            return list;
         }
 
         string Root => _windows.SelectedItem as string;
@@ -160,11 +133,8 @@ namespace Rsolve.Modules
             if (Root == null) return;
             try
             {
-                foreach (var dir in Directory.GetDirectories(Path.Combine(Root, "Users")))
+                foreach (var name in BackupJob.ProfilesOf(Root))
                 {
-                    var name = Path.GetFileName(dir);
-                    if (SkipProfiles.Contains(name, StringComparer.OrdinalIgnoreCase)) continue;
-                    if (!File.Exists(Path.Combine(dir, "NTUSER.DAT"))) continue;
                     _profiles.Controls.Add(Ui.Check(name, true));
                     _restoreTo.Items.Add(name);
                 }
@@ -182,87 +152,11 @@ namespace Rsolve.Modules
         {
             _oneDriveNote.Text = "";
             if (Root == null) return;
-            var found = new List<string>();
-            foreach (var p in _profiles.Controls.OfType<CheckBox>().Select(c => c.Text))
-                foreach (var od in OneDriveDirs(Path.Combine(Root, "Users", p)))
-                {
-                    string[] subs;
-                    try { subs = Directory.GetDirectories(od); } catch { continue; }
-                    if (SafetyRules.HoldsRedirectedFolders(subs)) found.Add(p + @"\" + Path.GetFileName(od));
-                }
+            var found = BackupJob.RedirectedOneDrives(Root, _profiles.Controls.OfType<CheckBox>().Select(c => c.Text));
             if (found.Count == 0) return;
-            var box = Folders.First(f => f.RelPath == "OneDrive").Box;
+            var box = Folders.First(f => f.RelPath == BackupJob.OneDriveRel).Box;
             if (box != null) box.Checked = true;
             _oneDriveNote.Text = "Bureau / Documents / Images redirigés dans OneDrive (" + string.Join(", ", found) + ") : la case OneDrive a été cochée pour ne pas les oublier.";
-        }
-
-        /// <summary>Dossiers OneDrive d'un profil : « OneDrive », « OneDrive - Personal », « OneDrive - Entreprise »…</summary>
-        static List<string> OneDriveDirs(string profile)
-        {
-            try
-            {
-                return Directory.GetDirectories(profile, "OneDrive*")
-                    .Where(d => (new DirectoryInfo(d).Attributes & FileAttributes.ReparsePoint) == 0)
-                    .OrderBy(d => d.Length).ToList();
-            }
-            catch { return new List<string>(); }
-        }
-
-        /// <summary>Sources d'un dossier coché pour un profil : le dossier lui-même, ou tous les dossiers OneDrive.</summary>
-        static List<(string src, string name)> SourcesOf(Item f, string profile)
-        {
-            if (f.RelPath != "OneDrive") return new List<(string, string)> { (Path.Combine(profile, f.RelPath), f.Name) };
-            return OneDriveDirs(profile).Select(d =>
-            {
-                var n = Path.GetFileName(d);
-                return (d, n.Equals("OneDrive", StringComparison.OrdinalIgnoreCase) ? f.Name : n);
-            }).ToList();
-        }
-
-        /// <summary>Messagerie et notes : (dossier source relatif au profil, fichiers à prendre, dossier dans la sauvegarde).</summary>
-        static readonly (string rel, string files, string dest)[] MailSources =
-        {
-            (@"AppData\Local\Microsoft\Outlook", "*.pst", @"Messagerie\Outlook"),
-            (@"AppData\Roaming\Microsoft\Outlook", "*.pst", @"Messagerie\Outlook"),
-            (@"AppData\Roaming\Microsoft\Signatures", null, @"Messagerie\Signatures Outlook"),
-            (@"AppData\Roaming\Thunderbird", null, @"Messagerie\Thunderbird"),
-            (@"AppData\Local\Packages\Microsoft.MicrosoftStickyNotes_8wekyb3d8bbwe\LocalState", null, "Pense-bêtes"),
-        };
-
-        /// <summary>
-        /// Dossiers qui peuvent contenir des données du client mais que la sauvegarde standard ne prend pas :
-        /// dossiers perso à la racine du profil (Projets, Saved Games…) et à la racine du disque (C:\Photos…).
-        /// </summary>
-        List<(string path, string label)> UnusualFolders(IEnumerable<string> profiles)
-        {
-            var list = new List<(string, string)>();
-            if (Root == null) return list;
-            bool Usable(string d)
-            {
-                try
-                {
-                    var a = new DirectoryInfo(d).Attributes;
-                    if ((a & FileAttributes.ReparsePoint) != 0 || ((a & FileAttributes.System) != 0 && (a & FileAttributes.Hidden) != 0)) return false;
-                    return Directory.EnumerateFileSystemEntries(d).Any();
-                }
-                catch { return false; }
-            }
-            foreach (var p in profiles)
-            {
-                try
-                {
-                    foreach (var d in Directory.GetDirectories(Path.Combine(Root, "Users", p)))
-                        if (SafetyRules.IsUnusualProfileFolder(Path.GetFileName(d)) && Usable(d)) list.Add((d, p + @"\" + Path.GetFileName(d)));
-                }
-                catch { }
-            }
-            try
-            {
-                foreach (var d in Directory.GetDirectories(Root))
-                    if (SafetyRules.IsUnusualRootFolder(Path.GetFileName(d)) && Usable(d)) list.Add((d, "Racine " + Path.GetFileName(d)));
-            }
-            catch { }
-            return list;
         }
 
         List<string> SelectedProfiles() => _profiles.Controls.OfType<CheckBox>().Where(c => c.Checked).Select(c => c.Text).ToList();
@@ -290,65 +184,13 @@ namespace Rsolve.Modules
             _sizes.Text = "Calcul…";
             var root = Root;
             var total = await Task.Run(() =>
-                profiles.Sum(p => folders.Sum(f => SourcesOf(f, Path.Combine(root, "Users", p)).Sum(x => DirSize(x.src)))));
-            var unusual = await Task.Run(() => UnusualFolders(profiles).Select(u => (u.label, size: DirSize(u.path))).Where(u => u.size >= 10_000_000).ToList());
+                profiles.Sum(p => folders.Sum(f => BackupJob.SourcesOf(f.Name, f.RelPath, Path.Combine(root, "Users", p)).Sum(x => BackupJob.DirSize(x.src)))));
+            var unusual = await Task.Run(() => BackupJob.UnusualFolders(root, profiles).Select(u => (u.label, size: BackupJob.DirSize(u.path))).Where(u => u.size >= 10_000_000).ToList());
             var text = "Environ " + Fmt.Size(total, false) + " à copier pour " + profiles.Count + " utilisateur(s).";
             if (unusual.Count > 0)
                 text += "\nÀ vérifier avec le client, hors des dossiers habituels" + (_others.Checked ? " (seront copiés)" : " (cocher « Autres dossiers » pour les copier)") + " : "
                         + string.Join(", ", unusual.Select(u => u.label + " (" + Fmt.Size(u.size, false) + ")")) + ".";
             _sizes.Text = text;
-        }
-
-        static long DirSize(string dir)
-        {
-            if (!Directory.Exists(dir)) return 0;
-            long total = 0;
-            var stack = new Stack<string>();
-            stack.Push(dir);
-            while (stack.Count > 0)
-            {
-                var d = stack.Pop();
-                try
-                {
-                    // On ne suit pas les jonctions (ex. « Mes images » dans Documents)
-                    if ((new DirectoryInfo(d).Attributes & FileAttributes.ReparsePoint) != 0 && d != dir) continue;
-                    foreach (var f in Directory.GetFiles(d))
-                        try
-                        {
-                            var fi = new FileInfo(f);
-                            if ((fi.Attributes & FileAttributes.Offline) == 0) total += fi.Length;   // fichiers « en ligne uniquement » : pas sur le disque
-                        }
-                        catch { }
-                    foreach (var s in Directory.GetDirectories(d)) stack.Push(s);
-                }
-                catch { }
-            }
-            return total;
-        }
-
-        /// <summary>Exclut le dossier de la sauvegarde : s'il est rangé dans un dossier copié, robocopy le recopierait dans lui-même.</summary>
-        static string NotInto(string target) => "/XD \"" + target.TrimEnd('\\') + "\"";
-
-        /// <summary>Vrai si path est dans folder (ou est folder).</summary>
-        static bool IsInside(string path, string folder)
-        {
-            var p = Path.GetFullPath(path).TrimEnd('\\') + "\\";
-            var f = Path.GetFullPath(folder).TrimEnd('\\') + "\\";
-            return p.StartsWith(f, StringComparison.OrdinalIgnoreCase);
-        }
-
-        static Task<int> Robocopy(string from, string to, Action<string> log, params string[] extra)
-            => RobocopyFiles(from, to, null, log, extra);
-
-        /// <summary>
-        /// Copie avec robocopy. files : filtre de fichiers (ex. « *.pst »), placé juste après les deux dossiers.
-        /// /XA:O : les fichiers « en ligne uniquement » (OneDrive) ne sont pas téléchargés, ils sont déjà dans le cloud.
-        /// </summary>
-        static Task<int> RobocopyFiles(string from, string to, string files, Action<string> log, params string[] extra)
-        {
-            var args = "\"" + from.TrimEnd('\\') + "\" \"" + to.TrimEnd('\\') + "\"" + (string.IsNullOrEmpty(files) ? "" : " " + files)
-                       + " /E /R:1 /W:1 /XJ /XA:O /MT:8 /NP /NFL /NDL /XF desktop.ini thumbs.db ntuser.* " + string.Join(" ", extra);
-            return Runner.RunAsync(Runner.Sys("robocopy.exe"), args, log);
         }
 
         async Task BackupAsync()
@@ -363,133 +205,31 @@ namespace Rsolve.Modules
             var profiles = SelectedProfiles();
             if (profiles.Count == 0) { MessageBox.Show(FindForm(), "Coche au moins un utilisateur.", "Rsolve"); return; }
 
+            var job = new BackupJob
+            {
+                Root = Root,
+                Profiles = profiles,
+                RelPaths = Folders.Where(x => x.Box.Checked).Select(x => x.RelPath).ToList(),
+                Browsers = _browsers.Checked,
+                Mail = _mail.Checked,
+                Others = _others.Checked,
+                Wifi = _wifi.Checked,
+                Apps = _apps.Checked,
+                Dest = dest,
+            };
             _busy = true;
             _go.Enabled = false;
             _console.Clear();
-            var op = Operations.Begin("Sauvegarde des données");
-            var target = Path.Combine(dest, "Sauvegarde_" + Env.SafeFileName(Environment.MachineName == "MINWINPC" ? "PC" : Environment.MachineName) + "_" + DateTime.Now.ToString("yyyy-MM-dd_HH-mm"));
-            int errors = 0;
             try
             {
-                Directory.CreateDirectory(target);
-                foreach (var p in profiles)
-                {
-                    var profile = Path.Combine(Root, "Users", p);
-                    var outDir = Path.Combine(target, p);
-                    foreach (var f in Folders.Where(x => x.Box.Checked))
-                    {
-                        foreach (var (src, name) in SourcesOf(f, profile))
-                        {
-                            if (!Directory.Exists(src)) continue;
-                            Log("— " + p + " : " + name);
-                            var code = await Robocopy(src, Path.Combine(outDir, name), Log, NotInto(target));
-                            if (code >= 8) { errors++; Log("  Certains fichiers n'ont pas pu être copiés (code " + code + ")."); }
-                        }
-                    }
-                    if (_browsers.Checked) errors += await BrowsersAsync(profile, Path.Combine(outDir, "Navigateurs"));
-                    if (_mail.Checked)
-                    {
-                        foreach (var (rel, files, into) in MailSources)
-                        {
-                            var src = Path.Combine(profile, rel);
-                            if (!Directory.Exists(src)) continue;
-                            Log("— " + p + " : " + into.Replace("\\", " / "));
-                            var code = await RobocopyFiles(src, Path.Combine(outDir, into), files, Log);
-                            if (code >= 8) { errors++; Log("  Copie incomplète (code " + code + ") : Outlook ou Thunderbird est peut-être ouvert."); }
-                        }
-                    }
-                }
-
-                // Données rangées ailleurs que dans les dossiers habituels
-                // (jamais le dossier de destination lui-même ni une ancienne sauvegarde : la copie tournerait en rond)
-                var unusual = UnusualFolders(profiles)
-                    .Where(u => !IsInside(target, u.path) && !Path.GetFileName(u.path).StartsWith("Sauvegarde_", StringComparison.OrdinalIgnoreCase)).ToList();
-                if (unusual.Count > 0 && _others.Checked)
-                {
-                    foreach (var (path, label) in unusual)
-                    {
-                        Log("— Autre dossier : " + label);
-                        var code = await Robocopy(path, Path.Combine(target, "Autres dossiers", Env.SafeFileName(label)), Log, NotInto(target));
-                        if (code >= 8) { errors++; Log("  Certains fichiers n'ont pas pu être copiés (code " + code + ")."); }
-                    }
-                }
-                else if (unusual.Count > 0)
-                    Log("À vérifier avec le client, NON copiés (hors des dossiers habituels) : " + string.Join(", ", unusual.Select(u => u.label)) + ".");
-                if (_wifi.Checked && !Env.IsWinPE)
-                {
-                    var wifiDir = Path.Combine(target, "Wi-Fi");
-                    Directory.CreateDirectory(wifiDir);
-                    Log("— Réseaux Wi-Fi");
-                    await Runner.RunAsync(Runner.Sys("netsh.exe"), "wlan export profile key=clear folder=\"" + wifiDir + "\"", Log);
-                }
-                if (_apps.Checked && !Env.IsWinPE)
-                {
-                    File.WriteAllText(Path.Combine(target, "Logiciels installés.txt"), InstalledApps(), new UTF8Encoding(true));
-                    Log("— Liste des logiciels enregistrée");
-                }
-                File.WriteAllText(Path.Combine(target, "LISEZMOI.txt"),
-                    "Sauvegarde Rsolve du " + DateTime.Now.ToString("dd/MM/yyyy HH:mm") + "\r\n" +
-                    "Utilisateurs : " + string.Join(", ", profiles) + "\r\n\r\n" +
-                    "Pour remettre les fichiers : Rsolve Boîte à outils > Sauvegarde des données > Restaurer,\r\n" +
-                    "en choisissant le dossier d'un utilisateur. Les réseaux Wi-Fi se réimportent avec :\r\n" +
-                    "netsh wlan add profile filename=\"fichier.xml\"\r\n", new UTF8Encoding(true));
-                Log(errors == 0 ? "Sauvegarde terminée sans erreur : " + target : "Sauvegarde terminée avec " + errors + " avertissement(s) : " + target);
-                InterventionLog.Add("Sauvegarde des données", errors == 0 ? HealthLevel.Good : HealthLevel.Caution,
-                    "Données de " + string.Join(", ", profiles) + " sauvegardées dans " + target + (errors == 0 ? "." : " (" + errors + " avertissement(s), quelques fichiers en cours d'utilisation non copiés)."));
+                using (Operations.Begin("Sauvegarde des données"))
+                    await job.RunAsync(Log);
             }
-            catch (Exception ex) { Log("Erreur : " + ex.Message); }
             finally
             {
-                op.Dispose();
                 _busy = false;
                 _go.Enabled = true;
             }
-        }
-
-        /// <summary>Favoris et données de navigateur (Chrome, Edge, Firefox) : on copie les profils sans les caches.</summary>
-        async Task<int> BrowsersAsync(string profile, string outDir)
-        {
-            int errors = 0;
-            var sources = new[]
-            {
-                ("Chrome", Path.Combine(profile, @"AppData\Local\Google\Chrome\User Data")),
-                ("Edge", Path.Combine(profile, @"AppData\Local\Microsoft\Edge\User Data")),
-                ("Firefox", Path.Combine(profile, @"AppData\Roaming\Mozilla\Firefox")),
-            };
-            foreach (var (name, path) in sources)
-            {
-                if (!Directory.Exists(path)) continue;
-                Log("— Navigateur " + name);
-                var code = await Robocopy(path, Path.Combine(outDir, name), Log,
-                    "/XD Cache \"Code Cache\" GPUCache \"Service Worker\" ShaderCache GrShaderCache cache2 \"Crashpad\" \"Safe Browsing\" \"optimization_guide_model_store\"");
-                if (code >= 8) errors++;
-            }
-            return errors;
-        }
-
-        static string InstalledApps()
-        {
-            var names = new SortedSet<string>(StringComparer.OrdinalIgnoreCase);
-            foreach (var (hive, view) in new[] { (RegistryHive.LocalMachine, RegistryView.Registry64), (RegistryHive.LocalMachine, RegistryView.Registry32), (RegistryHive.CurrentUser, RegistryView.Default) })
-            {
-                try
-                {
-                    using (var root = RegistryKey.OpenBaseKey(hive, view))
-                    using (var key = root.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\Uninstall"))
-                    {
-                        if (key == null) continue;
-                        foreach (var sub in key.GetSubKeyNames())
-                            using (var k = key.OpenSubKey(sub))
-                            {
-                                var n = k?.GetValue("DisplayName") as string;
-                                if (string.IsNullOrWhiteSpace(n) || k.GetValue("SystemComponent") is int sc && sc == 1) continue;
-                                names.Add(n.Trim() + (k.GetValue("DisplayVersion") is string v ? "  (" + v + ")" : ""));
-                            }
-                    }
-                }
-                catch { }
-            }
-            return "Logiciels installés sur " + Environment.MachineName + " le " + DateTime.Now.ToString("dd/MM/yyyy") + "\r\n\r\n" + string.Join("\r\n", names);
         }
 
         async Task RestoreAsync()
@@ -520,7 +260,7 @@ namespace Rsolve.Modules
                         var src = Path.Combine(from, f.Name);
                         if (!Directory.Exists(src)) continue;
                         Log("— " + f.Name);
-                        var code = await Robocopy(src, Path.Combine(profile, f.RelPath), Log, "/XO");
+                        var code = await BackupJob.Robocopy(src, Path.Combine(profile, f.RelPath), Log, "/XO");
                         if (code >= 8) { errors++; Log("  Certains fichiers n'ont pas pu être remis (code " + code + ")."); }
                     }
                 }

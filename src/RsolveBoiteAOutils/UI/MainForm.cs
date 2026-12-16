@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Drawing;
 using System.Reflection;
 using System.Windows.Forms;
@@ -38,12 +39,16 @@ namespace Rsolve.UI
     {
         readonly Panel _content = new Panel { Dock = DockStyle.Fill, BackColor = Theme.Bg };
         readonly FlowLayoutPanel _nav = new FlowLayoutPanel();
-        readonly List<(Func<ModuleView> factory, Button button)> _items = new List<(Func<ModuleView>, Button)>();
+        readonly List<(string title, Func<ModuleView> factory, Button button)> _items = new List<(string, Func<ModuleView>, Button)>();
         readonly Dictionary<Button, ModuleView> _views = new Dictionary<Button, ModuleView>();
         Button _active;
 
+        /// <summary>Fenêtre principale en cours (pour qu'un module puisse en ouvrir un autre).</summary>
+        public static MainForm Current { get; private set; }
+
         public MainForm()
         {
+            Current = this;
             Text = "Rsolve Boîte à outils" + (Env.IsWinPE ? " (WinPE)" : "");
             BackColor = Theme.Bg;
             ForeColor = Theme.Text;
@@ -83,7 +88,13 @@ namespace Rsolve.UI
             _nav.FlowDirection = FlowDirection.TopDown;
             _nav.WrapContents = false;
             _nav.AutoScroll = true;
-            _nav.Padding = new Padding(0, 12, 0, 0);
+            _nav.Padding = new Padding(0, 6, 0, 0);
+            // Les boutons prennent la largeur disponible (moins la barre de défilement si elle apparaît)
+            _nav.Layout += (s, e) =>
+            {
+                var w = _nav.ClientSize.Width - 2;
+                foreach (Control c in _nav.Controls) if (c.Width != w) c.Width = w;
+            };
 
             var version = new Label
             {
@@ -98,7 +109,11 @@ namespace Rsolve.UI
             _updateButton.Dock = DockStyle.Bottom;
             _updateButton.Click += async (s, e) => await ApplyUpdateAsync();
 
+            var endWrap = new Panel { Dock = DockStyle.Bottom, Height = 52, Padding = new Padding(0, 8, 0, 4), BackColor = Theme.Surface };
+            _endButton.Dock = DockStyle.Fill;
+            endWrap.Controls.Add(_endButton);
             side.Controls.Add(_nav);
+            side.Controls.Add(endWrap);
             side.Controls.Add(_updateButton);
             side.Controls.Add(version);
             side.Controls.Add(sub);
@@ -107,21 +122,33 @@ namespace Rsolve.UI
             Controls.Add(_content);
             Controls.Add(side);
 
+            // Le menu suit le déroulé d'un dépannage : commencer, comprendre, réparer, sauver ou réinstaller
             AddModule("Bilan", () => new SummaryModule());
+            AddModule("Scénarios", () => new ScenariosModule(), winpe: false);
+
+            AddSection("Diagnostiquer");
             AddModule("Disques", () => new DisksModule());
-            AddModule("Partitions", () => new PartitionsModule());
-            AddModule("Pilotes", () => new DriversModule(), winpe: false);
             AddModule("Performances", () => new PerformanceModule(), winpe: false);
-            AddModule("Sauvegarde", () => new BackupModule());
-            AddModule("Image et clonage", () => new ImageModule());
             AddModule("Plantages", () => new CrashModule());
+            AddModule("Système", () => new SystemModule());
+            AddModule("Réseau", () => new NetworkModule());
+
+            AddSection("Réparer");
             AddModule("Réparations", () => new RepairModule());
+            AddModule("Pilotes", () => new DriversModule(), winpe: false);
             AddModule("Nettoyage", () => new CleanupModule(), winpe: false);
             AddModule("Démarrage", () => new StartupModule(), winpe: false);
             AddModule("Logiciels", () => new SoftwareModule(), winpe: false);
-            AddModule("Réseau", () => new NetworkModule());
-            AddModule("Système", () => new SystemModule());
+
+            AddSection("Sauver et installer");
+            AddModule("Sauvegarde", () => new BackupModule());
+            AddModule("Image et clonage", () => new ImageModule());
+            AddModule("Partitions", () => new PartitionsModule());
             AddModule(Env.IsWinPE ? "Outils WinPE" : "Clé WinPE", () => new WinPEModule());
+
+            // Toujours visible en bas : on termine chaque intervention par là
+            _items.Add(("Fin d'intervention", () => new EndModule(), _endButton));
+            _endButton.Click += (s, e) => Select(_endButton);
 
             Shown += async (s, e) =>
             {
@@ -172,37 +199,73 @@ namespace Rsolve.UI
             else MessageBox.Show(this, r.Message, "Rsolve", MessageBoxButtons.OK, MessageBoxIcon.Warning);
         }
 
-        void AddModule(string title, Func<ModuleView> factory, bool winpe = true)
+        readonly Button _endButton = NavButton("Fin d'intervention", true);
+
+        /// <summary>Titre de groupe dans le menu (« Diagnostiquer », « Réparer »…).</summary>
+        void AddSection(string title)
         {
-            // Certains modules n'ont pas de sens dans WinPE (ils agissent sur le Windows en cours)
-            if (Env.IsWinPE && !winpe) return;
+            _nav.Controls.Add(new Label
+            {
+                Text = title.ToUpperInvariant(),
+                Width = 194,
+                Height = 26,
+                ForeColor = Theme.Muted,
+                Font = new Font("Segoe UI Semibold", 8f),
+                TextAlign = ContentAlignment.BottomLeft,
+                Padding = new Padding(10, 0, 0, 3),
+                Margin = new Padding(0, 8, 0, 2),
+                BackColor = Theme.Surface,
+            });
+        }
+
+        static Button NavButton(string title, bool accent = false)
+        {
             var b = new Button
             {
                 Text = "   " + title,
                 Width = 194,
-                Height = 38,
+                Height = accent ? 40 : 34,
                 FlatStyle = FlatStyle.Flat,
                 TextAlign = ContentAlignment.MiddleLeft,
                 ForeColor = Theme.Muted,
                 BackColor = Theme.Surface,
                 Font = new Font("Segoe UI", 10.5f),
                 Cursor = Cursors.Hand,
-                Margin = new Padding(0, 0, 0, 4),
+                Margin = new Padding(0, 0, 0, 2),
             };
-            b.FlatAppearance.BorderSize = 0;
+            b.FlatAppearance.BorderSize = accent ? 1 : 0;
+            b.FlatAppearance.BorderColor = Theme.Accent;
             b.FlatAppearance.MouseOverBackColor = Theme.Hover;
             b.FlatAppearance.MouseDownBackColor = Theme.Surface2;
+            if (accent) b.ForeColor = Theme.Accent;
+            return b;
+        }
+
+        void AddModule(string title, Func<ModuleView> factory, bool winpe = true)
+        {
+            // Certains modules n'ont pas de sens dans WinPE (ils agissent sur le Windows en cours)
+            if (Env.IsWinPE && !winpe) return;
+            var b = NavButton(title);
             b.Click += (s, e) => Select(b);
             _nav.Controls.Add(b);
-            _items.Add((factory, b));
+            _items.Add((title, factory, b));
+        }
+
+        /// <summary>Ouvre un module par son titre (depuis un autre module : « ouvrir la Sauvegarde »…). Faux s'il n'existe pas ici.</summary>
+        public bool Open(string title)
+        {
+            var item = _items.FirstOrDefault(i => string.Equals(i.title, title, StringComparison.OrdinalIgnoreCase));
+            if (item.button == null) return false;
+            Select(item.button);
+            return true;
         }
 
         void Select(Button b)
         {
-            if (_active != null) { _active.BackColor = Theme.Surface; _active.ForeColor = Theme.Muted; }
+            if (_active != null) { _active.BackColor = Theme.Surface; _active.ForeColor = _active == _endButton ? Theme.Accent : Theme.Muted; }
             _active = b;
             b.BackColor = Theme.Surface2;
-            b.ForeColor = Theme.Text;
+            b.ForeColor = b == _endButton ? Theme.Accent : Theme.Text;
 
             if (!_views.TryGetValue(b, out var view))
             {

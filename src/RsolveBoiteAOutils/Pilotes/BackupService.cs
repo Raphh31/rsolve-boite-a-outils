@@ -148,8 +148,15 @@ namespace RsolvePilotes.Services
         {
             if (!OsInfo.IsWin81OrLater)
                 return OperationResult.Fail("Sauvegarde complète disponible à partir de Windows 8.1");
+            return ExportAllTo(NewFolder("complet"));
+        }
 
-            var dir = NewFolder("complet");
+        /// <summary>Sauvegarde de tous les pilotes tiers dans un dossier choisi (ex. sur le disque de sauvegarde du client).</summary>
+        public static OperationResult ExportAllTo(string dir)
+        {
+            if (!OsInfo.IsWin81OrLater)
+                return OperationResult.Fail("Sauvegarde complète disponible à partir de Windows 8.1");
+            Directory.CreateDirectory(dir);
             ProcessResult r = OsInfo.HasModernPnputil
                 ? Proc.Run(OsInfo.SystemTool("pnputil.exe"), "/export-driver * \"" + dir + "\"", 1800000)
                 : Proc.Run(OsInfo.SystemTool("dism.exe"), "/online /export-driver /destination:\"" + dir + "\"", 1800000);

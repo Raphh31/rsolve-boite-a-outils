@@ -52,6 +52,10 @@ namespace Rsolve.Modules
                 _page.Add(Action("Réinitialiser le réseau",
                     "Remet à zéro la pile réseau (Winsock, TCP/IP) et vide le cache DNS. Utile quand internet ne marche plus sans raison. Redémarrage nécessaire.",
                     "Réinitialiser", ResetNetworkAsync, confirm: "Réinitialiser le réseau ? Un redémarrage sera nécessaire et les réglages réseau personnalisés (IP fixe, proxy) peuvent être perdus."));
+                _page.Add(DefenderCard());
+                _page.Add(Action("Débloquer l'impression",
+                    "Vide la file d'attente et relance le service d'impression (spouleur). À essayer quand un document reste bloqué et que plus rien ne sort de l'imprimante.",
+                    "Débloquer", ResetSpoolerAsync, confirm: "Débloquer l'impression ? Les documents en attente d'impression seront annulés."));
                 _page.Add(Action("Vérifier le disque système",
                     "Analyse le système de fichiers du disque " + SysDrive + " en ligne, sans redémarrer. Les petites erreurs sont corrigées au passage ; s'il faut aller plus loin, chkdsk le signale.",
                     "Analyser " + SysDrive, () => Run(Runner.Sys("chkdsk.exe"), SysDrive + " /scan")));
@@ -67,27 +71,154 @@ namespace Rsolve.Modules
         {
             var c = new Card(title, hint);
             var b = new RButton(button, true);
-            b.Click += async (s, e) =>
-            {
-                if (_busy) { MessageBox.Show(FindForm(), "Une réparation est déjà en cours.", "Rsolve"); return; }
-                if (confirm != null && MessageBox.Show(FindForm(), confirm, "Rsolve", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
-                _busy = true;
-                _console.Clear();
-                _state.Text = title + " en cours…";
-                _state.ForeColor = Theme.Accent;
-                try
-                {
-                    using (Operations.Begin(title)) await action();
-                    if (!_state.Text.StartsWith("Annulé"))
-                        InterventionLog.Add("Réparation", _lastOk ? Disks.HealthLevel.Good : Disks.HealthLevel.Caution, title + " : " + _state.Text);
-                }
-                finally
-                {
-                    _busy = false;
-                }
-            };
+            b.Click += async (s, e) => await Guarded(title, action, confirm);
             c.Controls.Add(Ui.Row(b));
             return c;
+        }
+
+        /// <summary>Une réparation à la fois, avec sa sortie dans le journal et une ligne dans le rapport de séance.</summary>
+        async Task Guarded(string title, Func<Task> action, string confirm = null)
+        {
+            if (_busy) { MessageBox.Show(FindForm(), "Une réparation est déjà en cours.", "Rsolve"); return; }
+            if (confirm != null && MessageBox.Show(FindForm(), confirm, "Rsolve", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
+            _busy = true;
+            _console.Clear();
+            _state.Text = title + " en cours…";
+            _state.ForeColor = Theme.Accent;
+            try
+            {
+                using (Operations.Begin(title)) await action();
+                if (!_state.Text.StartsWith("Annulé"))
+                    InterventionLog.Add("Réparation", _lastOk ? Disks.HealthLevel.Good : Disks.HealthLevel.Caution, title + " : " + _state.Text);
+            }
+            catch (Exception ex)
+            {
+                Write("Erreur : " + ex.Message);
+                Done(1, "", "Erreur");
+            }
+            finally
+            {
+                _busy = false;
+            }
+        }
+
+        // ---------- Antivirus (Microsoft Defender) ----------
+
+        Card DefenderCard()
+        {
+            var c = new Card("Analyse antivirus (Microsoft Defender)",
+                "Met à jour les signatures puis analyse le PC avec l'antivirus de Windows. L'analyse rapide (5 à 10 min) suffit le plus souvent ; la complète prend plus d'une heure. "
+                + "L'analyse hors ligne redémarre le PC et cherche avant Windows ce qui se cache pendant qu'il tourne. Si un autre antivirus est installé, Defender est en veille : utilise plutôt celui-là.");
+            var quick = new RButton("Analyse rapide", true);
+            var full = new RButton("Analyse complète");
+            var offline = new RButton("Analyse hors ligne (redémarre)");
+            quick.Click += async (s, e) => await Guarded("Analyse antivirus rapide", () => DefenderScanAsync(1));
+            full.Click += async (s, e) => await Guarded("Analyse antivirus complète", () => DefenderScanAsync(2));
+            offline.Click += async (s, e) =>
+            {
+                if (!Dialogs.Confirm(FindForm(), "Le PC va redémarrer TOUT DE SUITE et analyser pendant environ 15 minutes, avant Windows.\n\nEnregistre ce qui est ouvert (et ton rapport) avant. Lancer ?", true)) return;
+                await Guarded("Analyse antivirus hors ligne", DefenderOfflineAsync);
+            };
+            c.Controls.Add(Ui.Row(quick, full, offline));
+            return c;
+        }
+
+        /// <summary>MpCmdRun le plus récent (plateforme mise à jour de Defender), sinon celui de Windows.</summary>
+        static string MpCmdRun()
+        {
+            try
+            {
+                var platform = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "Microsoft", "Windows Defender", "Platform");
+                if (Directory.Exists(platform))
+                {
+                    var best = Directory.GetDirectories(platform)
+                        .Select(d => (dir: d, v: Version.TryParse(Path.GetFileName(d).Split('-')[0], out var v) ? v : null))
+                        .Where(x => x.v != null && File.Exists(Path.Combine(x.dir, "MpCmdRun.exe")))
+                        .OrderByDescending(x => x.v).FirstOrDefault();
+                    if (best.dir != null) return Path.Combine(best.dir, "MpCmdRun.exe");
+                }
+            }
+            catch { }
+            var pf = Environment.GetEnvironmentVariable("ProgramW6432") ?? Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles);
+            var inbox = Path.Combine(pf, "Windows Defender", "MpCmdRun.exe");
+            return File.Exists(inbox) ? inbox : null;
+        }
+
+        /// <summary>Faux si Defender est en veille (un autre antivirus a pris la main) ou coupé.</summary>
+        static bool DefenderActive()
+        {
+            try
+            {
+                var st = Wmi.Query("SELECT AMRunningMode, AntivirusEnabled FROM MSFT_MpComputerStatus", @"root\Microsoft\Windows\Defender").FirstOrDefault();
+                if (st == null) return false;
+                var mode = Wmi.Str(st, "AMRunningMode");
+                return Wmi.Str(st, "AntivirusEnabled") == "True" && mode.IndexOf("Passive", StringComparison.OrdinalIgnoreCase) < 0;
+            }
+            catch { return false; }
+        }
+
+        async Task DefenderScanAsync(int scanType)
+        {
+            var exe = MpCmdRun();
+            if (exe == null) { Write("Microsoft Defender est introuvable sur ce PC."); Done(1, "", "Defender introuvable"); return; }
+            if (!DefenderActive())
+                Write("Attention : Defender semble en veille ou désactivé (un autre antivirus est peut-être actif). L'analyse risque d'être refusée.");
+            Write("> Mise à jour des signatures");
+            await Runner.RunAsync(exe, "-SignatureUpdate", Write);
+            Write("> Analyse " + (scanType == 1 ? "rapide" : "complète") + " : le PC reste utilisable pendant ce temps.");
+            var code = await Runner.RunAsync(exe, "-Scan -ScanType " + scanType, Write);
+            // MpCmdRun : 0 = rien trouvé, 2 = menace(s) trouvée(s)
+            if (code == 2)
+            {
+                Write("Menaces détectées :");
+                await Ps("Get-MpThreatDetection | Sort-Object InitialDetectionTime -Descending | Select-Object -First 10 | ForEach-Object { $t = Get-MpThreat -ThreatID $_.ThreatID; '{0:dd/MM HH:mm}  {1}  {2}' -f $_.InitialDetectionTime, $t.ThreatName, ($_.Resources -join ', ') }");
+                Done(1, "", "Menace(s) trouvée(s) : vérifier Sécurité Windows > Historique de protection");
+            }
+            else Done(code, "Aucune menace trouvée", "Analyse interrompue ou refusée");
+        }
+
+        async Task DefenderOfflineAsync()
+        {
+            if (!DefenderActive()) { Write("Defender est en veille ou désactivé : l'analyse hors ligne n'est pas possible. Utilise l'analyse de l'antivirus installé."); Done(1, "", "Defender en veille"); return; }
+            InterventionLog.Add("Réparation", Disks.HealthLevel.Unknown, "Analyse antivirus hors ligne lancée (redémarrage du PC).");
+            Write("Le PC va redémarrer pour l'analyse hors ligne…");
+            var code = await Ps("Start-MpWDOScan");
+            Done(code, "Redémarrage pour l'analyse hors ligne", "Analyse hors ligne impossible");
+        }
+
+        Task<int> Ps(string script)
+        {
+            var encoded = Convert.ToBase64String(Encoding.Unicode.GetBytes("$ErrorActionPreference='Stop'; " + script));
+            return Runner.RunAsync(Runner.Sys(@"WindowsPowerShell\v1.0\powershell.exe"), "-NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand " + encoded, Write);
+        }
+
+        // ---------- Impression ----------
+
+        async Task ResetSpoolerAsync()
+        {
+            Write("Arrêt du service d'impression");
+            await Runner.RunAsync(Runner.Sys("net.exe"), "stop spooler /y", Write);
+            var dir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System), "spool", "PRINTERS");
+            try
+            {
+                using (var k = Microsoft.Win32.Registry.LocalMachine.OpenSubKey(@"SYSTEM\CurrentControlSet\Control\Print\Printers"))
+                    if (k?.GetValue("DefaultSpoolDirectory") is string custom && custom.Length > 3) dir = Environment.ExpandEnvironmentVariables(custom);
+            }
+            catch { }
+            int n = 0;
+            try
+            {
+                // Le dossier lui-même ne doit pas être un lien (jamais suivi) ; seuls ses fichiers sont supprimés
+                if (Directory.Exists(dir) && (File.GetAttributes(dir) & FileAttributes.ReparsePoint) == 0)
+                    foreach (var f in Directory.GetFiles(dir))
+                        try { File.Delete(f); n++; } catch { }
+            }
+            catch (Exception ex) { Write("Lecture de la file d'impression impossible : " + ex.Message); }
+            Write(n == 0 ? "Aucun fichier d'impression en attente." : n + " fichier(s) d'impression en attente supprimé(s).");
+            Write("Démarrage du service d'impression");
+            var code = await Runner.RunAsync(Runner.Sys("net.exe"), "start spooler", Write);
+            // 2 : déjà démarré
+            Done(code == 0 || code == 2 ? 0 : code, "Impression débloquée : relance l'impression", "Le service d'impression ne redémarre pas");
         }
 
         /// <summary>Lecteur du Windows en cours (« C: » presque toujours).</summary>

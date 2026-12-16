@@ -34,6 +34,8 @@ namespace Rsolve.Tests
             Run("Santé des disques", Health);
             Run("Test de vitesse : avis", Speed);
             Run("Règles de sécurité", Safety);
+            Run("Fiches clients", Clients);
+            Run("Bilans : comparaison avant / après", Compare);
             Console.WriteLine(_ok + " vérification(s) réussie(s), " + _ko + " échec(s).");
             return _ko == 0 ? 0 : 1;
         }
@@ -280,6 +282,86 @@ namespace Rsolve.Tests
             Check(!SafetyRules.IsUnusualRootFolder("$Recycle.Bin"), "dossiers système $ ignorés");
             Check(SafetyRules.HoldsRedirectedFolders(new[] { @"C:\Users\a\OneDrive\Bureau", @"C:\Users\a\OneDrive\Perso" }), "Bureau redirigé dans OneDrive");
             Check(!SafetyRules.HoldsRedirectedFolders(new[] { @"C:\Users\a\OneDrive\Perso" }), "OneDrive sans dossier redirigé");
+        }
+        static void Clients()
+        {
+            // Numéros de série de remplissage (PC montés, cartes mères vendues seules)
+            Check(!ClientRules.IsUsableSerial("To be filled by O.E.M."), "série de remplissage O.E.M. refusée");
+            Check(!ClientRules.IsUsableSerial("Default string"), "« Default string » refusé");
+            Check(!ClientRules.IsUsableSerial("System Serial Number"), "« System Serial Number » refusé");
+            Check(!ClientRules.IsUsableSerial("0000000000"), "série que des zéros refusée");
+            Check(!ClientRules.IsUsableSerial("N/A"), "N/A refusé");
+            Check(!ClientRules.IsUsableSerial("   "), "série vide refusée");
+            Check(!ClientRules.IsUsableSerial(null), "série absente refusée");
+            Check(ClientRules.IsUsableSerial("8XK2JQ2"), "vrai numéro Dell accepté");
+            Check(ClientRules.IsUsableSerial("PF3ABCDE"), "vrai numéro Lenovo accepté");
+            Check(ClientRules.IsUsableSerial("VMware-56 4d 1a 2b"), "numéro de machine virtuelle accepté");
+
+            Check(!ClientRules.IsUsableUuid("00000000-0000-0000-0000-000000000000"), "UUID à zéro refusé");
+            Check(!ClientRules.IsUsableUuid("FFFFFFFF-FFFF-FFFF-FFFF-FFFFFFFFFFFF"), "UUID à F refusé");
+            Check(ClientRules.IsUsableUuid("4C4C4544-0038-5810-8032-B8C04F4B3232"), "vrai UUID accepté");
+
+            Check(ClientRules.PcId("8XK2JQ2", "", "", "PC-SALON") == "8XK2JQ2", "dossier = numéro de série du BIOS");
+            Check(ClientRules.PcId("Default string", "BSN12345", "", "PC") == "CM_BSN12345", "sinon numéro de la carte mère");
+            Check(ClientRules.PcId("To be filled by O.E.M.", "Default string", "4C4C4544-0038-5810-8032-B8C04F4B3232", "PC").StartsWith("UUID_"), "sinon UUID");
+            Check(ClientRules.PcId("", "", "", "MINWINPC") == "PC_inconnu", "nom WinPE jamais utilisé");
+            Check(ClientRules.PcId("", "", "", "BUREAU-MAMAN") == "NOM_BUREAU-MAMAN", "en dernier, le nom du PC");
+            Check(ClientRules.SafeId(@"..\..\Windows") == "Windows", "pas de remontée de dossier dans le nom");
+            Check(ClientRules.SafeId("AB/CD:EF*") == "AB_CD_EF", "caractères interdits remplacés");
+            Check(ClientRules.SafeId(new string('A', 80)).Length == 48, "nom limité à 48 caractères");
+
+            // Historique
+            var v = new ClientRules.Visit { When = new DateTime(2026, 12, 16, 14, 30, 0), Client = "Mme Dupont\t(tab)", Summary = "2 points\nà voir", Report = "Rapport_2026-12-16_14-30-00.html" };
+            var line = ClientRules.HistoryLine(v);
+            var back = ClientRules.ParseHistory(line);
+            Check(back != null && back.When == v.When, "date relue");
+            Check(back != null && back.Client == "Mme Dupont (tab)", "tabulation retirée du nom");
+            Check(back != null && back.Summary == "2 points à voir", "retour à la ligne retiré du résumé");
+            Check(back != null && back.Report == v.Report, "nom du rapport relu");
+            Check(ClientRules.ParseHistory("ligne abîmée") == null, "ligne abîmée ignorée");
+            var many = ClientRules.ParseHistory(new[] { "2026-01-02 10:00\ta\tx\t", "pas une date\tb\ty", "2026-06-01 09:00\tc\tz" });
+            Check(many.Count == 2 && many[0].Client == "c", "historique trié du plus récent au plus ancien");
+
+            var kv = ClientRules.ParseKeyValues(new[] { "Client=M. Martin", "Modele = Latitude 5490", "sans égal" });
+            Check(kv["client"] == "M. Martin" && kv["Modele"] == "Latitude 5490" && kv.Count == 2, "fiche clé=valeur relue");
+
+            // Commandes de désinstallation du registre
+            Check(ClientRules.ExeOfCommand("\"C:\\Program Files\\PawnIO\\PawnIO_setup.exe\" -uninstall") == @"C:\Program Files\PawnIO\PawnIO_setup.exe", "exe entre guillemets");
+            Check(ClientRules.ExeOfCommand(@"C:\Program Files (x86)\RivaTuner Statistics Server\Uninstall.exe /S") == @"C:\Program Files (x86)\RivaTuner Statistics Server\Uninstall.exe", "exe sans guillemets");
+            Check(ClientRules.ExeOfCommand("MsiExec.exe /X{1234}") == "MsiExec.exe", "msiexec reconnu");
+            Check(ClientRules.ExeOfCommand("\"C:\\script.cmd\" /x") == null, "pas un exe : refusé");
+            Check(ClientRules.ExeOfCommand(null) == null, "commande absente");
+        }
+
+        static void Compare()
+        {
+            var before = new List<Rsolve.Core.Check>
+            {
+                Rsolve.Core.Check.Of("Espace C:", HealthLevel.Bad, "3 Go libres (2 %)."),
+                Rsolve.Core.Check.Of("Pilotes", HealthLevel.Caution, "2 périphériques sans pilote."),
+                Rsolve.Core.Check.Of("Antivirus", HealthLevel.Good, "Defender actif."),
+                Rsolve.Core.Check.Of("Disque", HealthLevel.Caution, "disque 1"),
+                Rsolve.Core.Check.Of("Disque", HealthLevel.Caution, "disque 2"),
+                Rsolve.Core.Check.Of("Batterie", HealthLevel.Bad, "50 %."),
+            };
+            var after = new List<Rsolve.Core.Check>
+            {
+                Rsolve.Core.Check.Of("Espace C:", HealthLevel.Good, "40 Go libres (33 %)."),
+                Rsolve.Core.Check.Of("Pilotes", HealthLevel.Good, "Tous les périphériques ont un pilote."),
+                Rsolve.Core.Check.Of("Antivirus", HealthLevel.Good, "Defender actif."),
+                Rsolve.Core.Check.Of("Disque", HealthLevel.Good, "disque 1"),
+                Rsolve.Core.Check.Of("Disque", HealthLevel.Good, "disque 2"),
+                Rsolve.Core.Check.Of("Batterie", HealthLevel.Unknown, "Illisible."),
+            };
+            var better = Rsolve.Core.Check.Improvements(before, after);
+            Check(better.Count == 2, "deux améliorations (espace, pilotes), obtenu " + better.Count);
+            Check(better.Any(b => b.area == "Espace C:" && b.after.StartsWith("40 Go")), "espace libéré repris avec avant / après");
+            Check(!better.Any(b => b.area == "Antivirus"), "déjà OK : pas une amélioration");
+            Check(!better.Any(b => b.area == "Disque"), "domaine en double : ignoré (on ne sait pas lequel est lequel)");
+            Check(!better.Any(b => b.area == "Batterie"), "devenu illisible : pas une amélioration");
+            Check(Rsolve.Core.Check.Improvements(null, after).Count == 0, "pas de premier bilan");
+            Check(Rsolve.Core.Check.Headline(before) == "2 point(s) à traiter en priorité, 3 à surveiller", "phrase de synthèse");
+            Check(Rsolve.Core.Check.Headline(new Rsolve.Core.Check[0]) == "Tout est en ordre", "synthèse vide");
         }
     }
 }

@@ -298,6 +298,8 @@ namespace Rsolve.Modules
                 UpdateHeader();
                 return false;
             }
+            // Installé par nous : retiré à la Fin d'intervention
+            Footprint.Remember(Footprint.Rtss);
             var started = await Task.Run(() => RtssApp.Start());
             _headerTicks = 0;
             UpdateHeader();

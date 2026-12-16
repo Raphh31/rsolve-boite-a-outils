@@ -265,7 +265,66 @@ namespace Rsolve.Perf
             yield return Path.Combine(pf, "RivaTuner Statistics Server");
         }
 
-        public static bool ProcessRunning => Process.GetProcessesByName("RTSS").Length > 0;
+        public static bool ProcessRunning
+        {
+            get
+            {
+                var list = Process.GetProcessesByName("RTSS");
+                foreach (var p in list) p.Dispose();
+                return list.Length > 0;
+            }
+        }
+
+        /// <summary>
+        /// Désinstalle RTSS (installé par la boîte à outils) : fermeture, puis winget, puis son propre
+        /// désinstalleur en secours. Retourne null si c'est fait, sinon le message à afficher.
+        /// </summary>
+        public static string Uninstall(Action<string> log)
+        {
+            try { RtssOsd.Release(); } catch { }
+            foreach (var name in new[] { "RTSS", "RTSSHooksLoader64", "RTSSHooksLoader", "EncoderServer64", "EncoderServer" })
+                foreach (var p in Process.GetProcessesByName(name))
+                    using (p) { try { p.Kill(); p.WaitForExit(5000); } catch { } }
+
+            log?.Invoke("Désinstallation de RTSS avec winget…");
+            Rsolve.Core.Runner.Capture(Rsolve.Core.Runner.Sys("cmd.exe"),
+                "/c winget uninstall --id " + WingetId + " -e --silent --accept-source-agreements --disable-interactivity", 600000);
+            if (FindExe() == null) { Rsolve.Core.Footprint.Forget(Rsolve.Core.Footprint.Rtss); return null; }
+
+            // Secours : le désinstalleur de RTSS (NSIS, option /S), seulement s'il est dans Program Files
+            string command = null;
+            foreach (var view in new[] { RegistryView.Registry64, RegistryView.Registry32 })
+            {
+                try
+                {
+                    using (var hk = RegistryKey.OpenBaseKey(RegistryHive.LocalMachine, view))
+                    using (var un = hk.OpenSubKey(@"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall"))
+                        foreach (var sub in un?.GetSubKeyNames() ?? new string[0])
+                            using (var k = un.OpenSubKey(sub))
+                                if ((k?.GetValue("DisplayName") as string ?? "").IndexOf("RivaTuner Statistics Server", StringComparison.OrdinalIgnoreCase) >= 0)
+                                    command = command ?? k.GetValue("UninstallString") as string;
+                }
+                catch { }
+            }
+            var exe = Rsolve.Core.ClientRules.ExeOfCommand(command);
+            var pf86 = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86);
+            var pf = Environment.GetEnvironmentVariable("ProgramW6432") ?? Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles);
+            bool InDir(string d) => exe != null && !string.IsNullOrEmpty(d) && Path.GetFullPath(exe).StartsWith(d.TrimEnd('\\') + "\\", StringComparison.OrdinalIgnoreCase);
+            if (exe == null || !File.Exists(exe) || !(InDir(pf) || InDir(pf86)))
+                return "RTSS n'a pas pu être désinstallé automatiquement : à retirer depuis Paramètres > Applications.";
+            log?.Invoke("Désinstalleur de RTSS…");
+            try
+            {
+                using (var p = Process.Start(new ProcessStartInfo(exe, "/S") { UseShellExecute = false, CreateNoWindow = true, WorkingDirectory = Path.GetDirectoryName(exe) }))
+                    p.WaitForExit(180000);
+                // L'outil de désinstallation NSIS se relance en copie temporaire : on laisse quelques secondes
+                for (int i = 0; i < 60 && FindExe() != null; i++) Thread.Sleep(500);
+            }
+            catch (Exception ex) { return "désinstallation de RTSS impossible : " + ex.Message; }
+            if (FindExe() != null) return "RTSS est toujours présent : à retirer depuis Paramètres > Applications.";
+            Rsolve.Core.Footprint.Forget(Rsolve.Core.Footprint.Rtss);
+            return null;
+        }
 
         /// <summary>Lance RTSS (il se range dans la zone de notification) et attend sa mémoire partagée.</summary>
         public static bool Start()
