@@ -173,8 +173,11 @@ namespace Rsolve.Modules
             }
 
             // Outils téléchargés : sur la clé, ils servent au PC suivant ; ailleurs, ils restent sur le PC du client
-            var tools = ToolsDir;
-            if (!NextToApp(tools) && Directory.Exists(tools) && Directory.EnumerateFileSystemEntries(tools).Any())
+            // (seulement un vrai dossier « Rsolve\…\Outils » : jamais le dossier temporaire entier, dernier repli de Env.DataDir)
+            var tools = ToolsDir.TrimEnd('\\');
+            var isOurs = string.Equals(Path.GetFileName(tools), "Outils", StringComparison.OrdinalIgnoreCase)
+                         && tools.IndexOf("\\Rsolve\\", StringComparison.OrdinalIgnoreCase) >= 0;
+            if (isOurs && !NextToApp(tools) && Directory.Exists(tools) && Directory.EnumerateFileSystemEntries(tools).Any())
                 list.Add(new Item
                 {
                     Name = "Outils téléchargés (PresentMon…)",
@@ -295,6 +298,8 @@ namespace Rsolve.Modules
                 var problems = new List<string>();
                 foreach (var it in chosen)
                 {
+                    // Le registre garde le suivi des installations : s'il reste quelque chose à retirer, on le garde pour plus tard
+                    if (it.Last && problems.Count > 0) { Log("— " + it.Name + " : gardée tant que tout n'est pas retiré (pour réessayer plus tard)."); continue; }
                     Log("— " + it.Name);
                     var item = it;
                     string err;
