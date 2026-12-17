@@ -39,6 +39,24 @@ namespace Rsolve.Modules
         public override string Title => "Pilotes";
         public override bool WorksInWinPE => false;
 
+        /// <summary>Raccourci vers l'écran « Périphérique disparu » : un bouton par panne courante.</summary>
+        internal static Card DeviceShortcuts()
+        {
+            var c = new Card("Un périphérique a disparu ?",
+                "Plus de son, plus de Wi-Fi, Bluetooth absent après une mise à jour (de Windows ou de Rsolve) : diagnostic et réparation en un clic, avec retour au pilote d'avant si besoin.");
+            var row = Ui.Row();
+            foreach (var k in new[] { RsolvePilotes.Services.DeviceKind.Son, RsolvePilotes.Services.DeviceKind.Reseau, RsolvePilotes.Services.DeviceKind.Bluetooth,
+                                      RsolvePilotes.Services.DeviceKind.Affichage, RsolvePilotes.Services.DeviceKind.Camera, RsolvePilotes.Services.DeviceKind.Tout })
+            {
+                var kind = k;
+                var b = new RButton(kind == RsolvePilotes.Services.DeviceKind.Son ? "Plus de son" : RsolvePilotes.Services.DeviceRules.Label(kind), kind == RsolvePilotes.Services.DeviceKind.Son);
+                b.Click += (s, e) => DeviceRepairModule.Request(kind);
+                row.Controls.Add(b);
+            }
+            c.Controls.Add(row);
+            return c;
+        }
+
         public DriversModule()
         {
             Controls.Add(_page);
@@ -52,6 +70,7 @@ namespace Rsolve.Modules
             head.Controls.Add(_busyBar);
             head.Controls.Add(Ui.Row(_analyse, _install, _showIgnored));
             _page.Add(head);
+            _page.Add(DeviceShortcuts());
 
             var list = new Card("Mises à jour et pilotes manquants", "Coche ce que tu veux installer. Les lignes orange ne sont pas clairement plus récentes que l'installé : décochées par défaut.");
             _grid.ReadOnly = false;

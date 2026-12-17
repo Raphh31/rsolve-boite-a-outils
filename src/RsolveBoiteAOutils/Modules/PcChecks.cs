@@ -368,7 +368,7 @@ namespace Rsolve.Modules
             var missing = RsolvePilotes.Services.MissingDeviceService.GetMissing();
             return missing.Count > 0
                 ? C("Pilotes", HealthLevel.Caution, missing.Count + " périphérique(s) sans pilote ou en erreur : " + string.Join(", ", missing.Take(3).Select(m => m.Name)) + (missing.Count > 3 ? "…" : "") + ".",
-                    "Module Pilotes : analyse et installation depuis Windows Update et le Catalogue Microsoft.")
+                    "Réparer > Périphérique disparu (diagnostic et réparation en un clic), ou module Pilotes.")
                 : C("Pilotes", HealthLevel.Good, "Tous les périphériques ont un pilote qui fonctionne.");
         }
 

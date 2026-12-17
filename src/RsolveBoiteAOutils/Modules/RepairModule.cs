@@ -52,6 +52,7 @@ namespace Rsolve.Modules
                 _page.Add(Action("Réinitialiser le réseau",
                     "Remet à zéro la pile réseau (Winsock, TCP/IP) et vide le cache DNS. Utile quand internet ne marche plus sans raison. Redémarrage nécessaire.",
                     "Réinitialiser", ResetNetworkAsync, confirm: "Réinitialiser le réseau ? Un redémarrage sera nécessaire et les réglages réseau personnalisés (IP fixe, proxy) peuvent être perdus."));
+                _page.Add(DriversModule.DeviceShortcuts());
                 _page.Add(DefenderCard());
                 _page.Add(Action("Débloquer l'impression",
                     "Vide la file d'attente et relance le service d'impression (spouleur). À essayer quand un document reste bloqué et que plus rien ne sort de l'imprimante.",

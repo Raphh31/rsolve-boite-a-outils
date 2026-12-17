@@ -136,6 +136,7 @@ namespace Rsolve.UI
             AddSection("Réparer");
             AddModule("Réparations", () => new RepairModule());
             AddModule("Pilotes", () => new DriversModule(), winpe: false);
+            AddModule(DeviceRepairModule.ModuleTitle, () => new DeviceRepairModule(), winpe: false);
             AddModule("Nettoyage", () => new CleanupModule(), winpe: false);
             AddModule("Démarrage", () => new StartupModule(), winpe: false);
             AddModule("Logiciels", () => new SoftwareModule(), winpe: false);

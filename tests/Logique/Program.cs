@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using Rsolve.Core;
+using RsolvePilotes.Services;
 using Rsolve.Disks;
 using Rsolve.Perf;
 
@@ -36,6 +37,7 @@ namespace Rsolve.Tests
             Run("Règles de sécurité", Safety);
             Run("Fiches clients", Clients);
             Run("Bilans : comparaison avant / après", Compare);
+            Run("Périphériques disparus", Devices);
             Console.WriteLine(_ok + " vérification(s) réussie(s), " + _ko + " échec(s).");
             return _ko == 0 ? 0 : 1;
         }
@@ -362,6 +364,63 @@ namespace Rsolve.Tests
             Check(Rsolve.Core.Check.Improvements(null, after).Count == 0, "pas de premier bilan");
             Check(Rsolve.Core.Check.Headline(before) == "2 point(s) à traiter en priorité, 3 à surveiller", "phrase de synthèse");
             Check(Rsolve.Core.Check.Headline(new Rsolve.Core.Check[0]) == "Tout est en ordre", "synthèse vide");
+        }
+        static void Devices()
+        {
+            var codec = new[] { @"HDAUDIO\FUNC_01&VEN_10EC&DEV_0256&SUBSYS_10280A1F&REV_1000", @"HDAUDIO\FUNC_01&VEN_10EC&DEV_0256&SUBSYS_10280A1F" };
+            var sst = new[] { @"PCI\VEN_8086&DEV_A0C8&SUBSYS_0A1F1028&REV_20", @"PCI\VEN_8086&DEV_A0C8&SUBSYS_0A1F1028", @"PCI\VEN_8086&DEV_A0C8&CC_040100", @"PCI\VEN_8086&DEV_A0C8&CC_0401" };
+            var wifi = new[] { @"PCI\VEN_8086&DEV_2723&SUBSYS_00848086&REV_1A", @"PCI\VEN_8086&DEV_2723&SUBSYS_00848086" };
+
+            // Familles
+            Check(DeviceRules.IsKind(DeviceKind.Son, "MEDIA", codec, null, "Realtek Audio"), "puce Realtek = son");
+            Check(DeviceRules.IsKind(DeviceKind.Son, "SYSTEM", sst, null, "Intel® Smart Sound Technology for Digital Microphones"), "Intel Smart Sound = son");
+            Check(DeviceRules.IsKind(DeviceKind.Son, "SYSTEM", new[] { @"PCI\VEN_8086&DEV_A348&SUBSYS_0" }, new[] { @"PCI\VEN_8086&DEV_A348&CC_0403" }, "Contrôleur High Definition Audio"), "contrôleur HD Audio (classe Système) = son");
+            Check(!DeviceRules.IsKind(DeviceKind.Son, "AUDIOENDPOINT", new[] { @"SWD\MMDEVAPI\{0.0.0.00000000}.{abc}" }, null, "Haut-parleurs"), "sortie logicielle : pas du matériel");
+            Check(DeviceRules.IsKind(DeviceKind.Reseau, "NET", wifi, null, "Intel Wi-Fi 6 AX201"), "carte Wi-Fi = réseau");
+            Check(!DeviceRules.IsKind(DeviceKind.Reseau, "NET", new[] { "ms_ndiswanip" }, null, "WAN Miniport (IP)"), "carte virtuelle ignorée");
+            Check(!DeviceRules.IsKind(DeviceKind.Reseau, "NET", new[] { @"BTH\MS_BTHPAN" }, null, "Bluetooth Device (Personal Area Network)"), "réseau Bluetooth : pas le Wi-Fi");
+            Check(DeviceRules.IsKind(DeviceKind.Bluetooth, "BLUETOOTH", new[] { @"USB\VID_8087&PID_0026&REV_0002" }, null, "Intel Wireless Bluetooth"), "puce Bluetooth");
+            Check(!DeviceRules.IsKind(DeviceKind.Bluetooth, "BLUETOOTH", new[] { @"BTHENUM\{0000110b-0000-1000-8000-00805f9b34fb}_VID&0001" }, null, "Casque"), "appareil appairé : pas la puce");
+            Check(DeviceRules.IsKind(DeviceKind.Saisie, "MOUSE", new[] { @"HID\VEN_ELAN&DEV_0001&Col01" }, null, "Pavé tactile"), "pavé tactile intégré");
+            Check(!DeviceRules.IsKind(DeviceKind.Saisie, "MOUSE", new[] { @"USB\VID_046D&PID_C52B" }, null, "Souris USB"), "souris USB branchée un jour : ignorée");
+            Check(DeviceRules.IsInternal(codec) && DeviceRules.IsInternal(sst) && !DeviceRules.IsInternal(new[] { @"USB\VID_046D&PID_0A44" }), "bus internes reconnus");
+            Check(DeviceRules.IsAudioController(sst, null) && !DeviceRules.IsAudioController(codec, null), "contrôleur audio / puce son");
+            Check(DeviceRules.IsAudioOutput(codec) && !DeviceRules.IsAudioOutput(sst), "puce son = sortie");
+
+            // Codes d'erreur
+            Check(DeviceRules.NeedsDriver(28) && !DeviceRules.NeedsDriver(10), "code 28 : pilote à trouver");
+            Check(DeviceRules.ReinstallHelps(43) && DeviceRules.ReinstallHelps(10) && !DeviceRules.ReinstallHelps(22) && !DeviceRules.ReinstallHelps(28), "codes où la réinstallation aide");
+            Check(DeviceRules.RollbackHelps(52) && !DeviceRules.RollbackHelps(28), "codes où le pilote d'avant aide");
+            Check(DeviceRules.ProblemText(22).StartsWith("Désactivé"), "texte du code 22");
+
+            // Formes d'identifiants
+            var forms = DeviceRules.IdForms(codec[0]);
+            Check(forms.Count == 3 && forms[1] == codec[1] && forms[2] == @"HDAUDIO\FUNC_01&VEN_10EC&DEV_0256", "formes : complète, sans révision, sans modèle");
+            Check(DeviceRules.IdForms(@"USB\VID_8087&PID_0029&REV_0001").Last() == @"USB\VID_8087&PID_0029", "USB sans révision");
+
+            // Paquets .inf
+            var dell = "[Version]\r\nProvider=%Rtk%\r\nDriverVer = 05/12/2023,6.0.9573.1\r\n[Realtek.NTamd64]\r\n%RtkHDA% = Inst, HDAUDIO\\FUNC_01&VEN_10EC&DEV_0256&SUBSYS_10280A1F\r\n[Strings]\r\nRtk = \"Realtek Semiconductor Corp.\"\r\n";
+            var hp = "[Models]\r\n%RtkHDA% = Inst, HDAUDIO\\FUNC_01&VEN_10EC&DEV_0256&SUBSYS_103C8724\r\n";
+            var generic = "[Models]\r\n%RtkHDA% = Inst, HDAUDIO\\FUNC_01&VEN_10EC&DEV_0256\r\n";
+            Check(DeviceRules.InfMatch(dell, codec, true) == codec[1], "paquet Dell sur PC Dell : accepté (modèle exact)");
+            Check(DeviceRules.InfMatch(hp, codec, false) == null, "paquet HP sur PC Dell : refusé (le DEV_0256 d'un autre modèle ne compte pas)");
+            Check(DeviceRules.InfMatch(generic, codec, false) != null, "paquet générique : accepté pour un périphérique quelconque");
+            Check(DeviceRules.InfMatch(generic, codec, true) == null, "paquet générique : refusé pour le son");
+            Check(DeviceRules.InfMatch(generic, new[] { @"HDAUDIO\FUNC_01&VEN_10EC&DEV_0256" }, true) != null, "son sans modèle connu : paquet générique accepté");
+            var ids = DeviceRules.InfIds(dell);
+            Check(ids.Contains(@"HDAUDIO\FUNC_01&VEN_10EC&DEV_0256&SUBSYS_10280A1F") && !ids.Contains(@"HDAUDIO\FUNC_01&VEN_10EC&DEV_0256"), "identifiants du .inf lus exactement");
+            Check(DeviceRules.InfIds("[Models]\r\n%Kbd% = Kbd_Inst, *PNP0303 ; clavier").Contains("*PNP0303"), "identifiant *PNP lu");
+            var (date, version) = DeviceRules.ParseDriverVer(dell);
+            Check(version == "6.0.9573.1" && date == new DateTime(2023, 5, 12), "DriverVer lu");
+            Check(DeviceRules.ParseProvider(dell) == "Realtek Semiconductor Corp.", "fabricant lu via [Strings]");
+            Check(DeviceRules.ParseProvider("Provider = Intel\r\n") == "Intel", "fabricant direct");
+
+            // Pilote d'avant
+            var store = new[] { ("oem10.inf", "6.0.9500.1"), ("oem12.inf", "6.0.9573.1"), ("oem15.inf", "6.0.9600.1"), ("oem20.inf", "6.0.9550.1") };
+            Check(DeviceRules.PickPrevious(store, s => s.Item2, s => s.Item1, "oem15.inf", "6.0.9600.1").Item1 == "oem12.inf", "version d'avant = la plus récente des plus anciennes");
+            Check(DeviceRules.PickPrevious(store, s => s.Item2, s => s.Item1, "hdaudio.inf", "10.0.26100.1").Item1 == "oem15.inf", "pilote Windows en place : le plus récent du fabricant");
+            Check(DeviceRules.PickPrevious(store, s => s.Item2, s => s.Item1, "oem10.inf", "6.0.9500.1").Item1 == null, "déjà la plus ancienne : rien");
+            Check(DeviceRules.BaseId(codec) == codec[1].ToUpperInvariant(), "identifiant de base sans révision");
         }
     }
 }
