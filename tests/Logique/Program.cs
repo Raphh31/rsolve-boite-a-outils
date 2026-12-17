@@ -421,6 +421,14 @@ namespace Rsolve.Tests
             Check(DeviceRules.PickPrevious(store, s => s.Item2, s => s.Item1, "hdaudio.inf", "10.0.26100.1").Item1 == "oem15.inf", "pilote Windows en place : le plus récent du fabricant");
             Check(DeviceRules.PickPrevious(store, s => s.Item2, s => s.Item1, "oem10.inf", "6.0.9500.1").Item1 == null, "déjà la plus ancienne : rien");
             Check(DeviceRules.BaseId(codec) == codec[1].ToUpperInvariant(), "identifiant de base sans révision");
+
+            // Sécurité de la réparation
+            Check(!DeviceRules.SafeToReinstall("SCSIADAPTER", new[] { @"PCI\VEN_8086&DEV_A0D3" }, "Contrôleur NVMe"), "contrôleur de stockage jamais réinstallé");
+            Check(!DeviceRules.SafeToReinstall("SYSTEM", new[] { @"PCI\VEN_8086&DEV_A0B0" }, "Port racine PCI Express"), "port PCI Express jamais réinstallé");
+            Check(DeviceRules.SafeToReinstall("SYSTEM", sst, "Intel Smart Sound Technology"), "contrôleur audio de la classe Système : autorisé");
+            Check(DeviceRules.SafeToReinstall("NET", wifi, "Wi-Fi"), "carte Wi-Fi : autorisé");
+            Check(DeviceRules.IsSpecificId(@"PCI\VEN_8086&DEV_A0C8") && DeviceRules.IsSpecificId(@"ACPI\SYNA2393") && DeviceRules.IsSpecificId(@"HID\VEN_ELAN&DEV_0001"), "identifiants précis");
+            Check(!DeviceRules.IsSpecificId(@"PCI\CC_0403") && !DeviceRules.IsSpecificId(@"HDAUDIO\FUNC_01") && !DeviceRules.IsSpecificId("*PNP0303") && !DeviceRules.IsSpecificId(@"ACPI\PNP0C0A"), "classes génériques refusées");
         }
     }
 }
