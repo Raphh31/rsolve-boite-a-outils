@@ -359,9 +359,18 @@ namespace Rsolve.Modules
         {
             var selected = _updates.Where(u => u.IsSelected && !u.IsDone).ToList();
             if (selected.Count == 0) return;
-            var risky = selected.Count(u => !u.IsSafeForAuto);
-            if (!Dialogs.Confirm(FindForm(), "Installer " + selected.Count + " pilote(s) ?\nUn point de restauration et une sauvegarde des pilotes actuels sont faits avant."
-                                            + (risky > 0 ? "\n\nAttention : " + risky + " ne sont pas clairement plus récents que l'installé." : ""))) return;
+            var sensitive = selected.Where(u => u.IsSensitive).ToList();
+            var risky = selected.Count(u => !u.IsSafeForAuto && !u.IsSensitive);
+            var question = "Installer " + selected.Count + " pilote(s) ?\nUn point de restauration et une sauvegarde des pilotes actuels sont faits avant. "
+                           + "Après chaque installation, le périphérique est contrôlé : s'il ne marche plus, le pilote d'avant est remis tout seul."
+                           + (risky > 0 ? "\n\nAttention : " + risky + " ne sont pas clairement plus récents que l'installé." : "");
+            if (sensitive.Count > 0)
+            {
+                // Pilotes à risque cochés à la main : on dit pourquoi, et il faut le confirmer en plus
+                question += "\n\nÀ RISQUE, cochés par toi :\n• " + string.Join("\n• ", sensitive.Select(u => u.DisplayName + " : " + u.Status));
+                if (!Dialogs.Confirm(FindForm(), question, true)) return;
+            }
+            else if (!Dialogs.Confirm(FindForm(), question)) return;
 
             _analyse.Enabled = _install.Enabled = false;
             _busyBar.Visible = true;

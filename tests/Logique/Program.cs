@@ -375,6 +375,36 @@ namespace Rsolve.Tests
             var sst = new[] { @"PCI\VEN_8086&DEV_A0C8&SUBSYS_0A1F1028&REV_20", @"PCI\VEN_8086&DEV_A0C8&SUBSYS_0A1F1028", @"PCI\VEN_8086&DEV_A0C8&CC_040100", @"PCI\VEN_8086&DEV_A0C8&CC_0401" };
             var wifi = new[] { @"PCI\VEN_8086&DEV_2723&SUBSYS_00848086&REV_1A", @"PCI\VEN_8086&DEV_2723&SUBSYS_00848086" };
 
+            // Prudence sur les mises à jour (le cas vécu : pilote son AMD proposé par Windows Update, qui coupe le son)
+            var amdHdmi = new[] { @"HDAUDIO\FUNC_01&VEN_1002&DEV_AA01&SUBSYS_00AA0100&REV_1008" };
+            var amdAcp = new[] { @"PCI\VEN_1022&DEV_15E2&SUBSYS_380817AA&REV_60" };
+            Check(DeviceRules.UpdateCaution("MEDIA", amdHdmi, "AMD High Definition Audio Device", true, true) != null, "son AMD (HDMI) qui marche : pas coché");
+            Check(DeviceRules.UpdateCaution("Media", amdHdmi, "AMD High Definition Audio Device", true, false) != null, "son AMD même non facultatif : pas coché");
+            Check(DeviceRules.UpdateCaution("SYSTEM", amdAcp, "AMD Audio CoProcessor", true, false) != null, "coprocesseur audio AMD : pas coché");
+            Check(DeviceRules.UpdateCaution("SoftwareComponent", new[] { @"SWC\VEN_1022&AID_0001" }, "AMD Audio Effects Component", true, false) != null, "composant audio AMD : pas coché");
+            Check(DeviceRules.UpdateCaution("MEDIA", codec, "Realtek Audio", false, true) == null, "son sans pilote : on en installe un");
+            Check(DeviceRules.UpdateCaution("Firmware", new[] { @"UEFI\RES_{abc}" }, "System Firmware", false, false) != null, "BIOS : jamais coché, même sans pilote");
+            Check(DeviceRules.UpdateCaution("SCSIAdapter", new[] { @"PCI\VEN_1022&DEV_7901" }, "AMD SATA Controller", true, false) != null, "contrôleur de disque : pas coché");
+            Check(DeviceRules.UpdateCaution("Display", new[] { @"PCI\VEN_1002&DEV_73BF" }, "AMD Radeon RX 6800", true, false) != null, "carte graphique : par le fabricant");
+            Check(DeviceRules.UpdateCaution("Net", wifi, "Intel Wi-Fi 6 AX201", true, true) != null, "Wi-Fi facultatif : pas coché");
+            Check(DeviceRules.UpdateCaution("Net", wifi, "Intel Wi-Fi 6 AX201", true, false) == null, "Wi-Fi proposé d'office par Windows : coché");
+            Check(DeviceRules.CatalogSkips("MEDIA", amdHdmi, "AMD High Definition Audio Device"), "Catalogue : pas de son");
+            Check(DeviceRules.CatalogSkips("SYSTEM", amdAcp, "AMD SMBus"), "Catalogue : pas de chipset");
+            Check(DeviceRules.CatalogSkips("HDC", new[] { @"PCI\VEN_8086&DEV_A352" }, "Intel SATA"), "Catalogue : pas de stockage");
+            Check(!DeviceRules.CatalogSkips("NET", wifi, "Intel Wi-Fi 6 AX201"), "Catalogue : Wi-Fi autorisé");
+            Check(!DeviceRules.CatalogSkips("BLUETOOTH", new[] { @"USB\VID_8087&PID_0026" }, "Intel Wireless Bluetooth"), "Catalogue : Bluetooth autorisé");
+
+            // Contrôle après installation
+            Check(DeviceRules.WorseAfterInstall(true, 0, true, 0, 2, 2, false) == null, "tout va bien après");
+            Check(DeviceRules.WorseAfterInstall(true, 0, true, 10, 2, 2, false) != null, "code 10 après : pire");
+            Check(DeviceRules.WorseAfterInstall(true, 0, true, 14, 2, 0, true) == null, "redémarrage demandé : on attend");
+            Check(DeviceRules.WorseAfterInstall(true, 0, false, 0, 2, 2, false) != null, "disparu après : pire");
+            Check(DeviceRules.WorseAfterInstall(true, 0, true, 0, 2, 0, false) != null, "plus de sortie son : pire");
+            Check(DeviceRules.WorseAfterInstall(true, 0, true, 0, -1, -1, false) == null, "sorties son inconnues : pas de conclusion");
+            Check(DeviceRules.WorseAfterInstall(true, 28, true, 0, 0, 1, false) == null, "pilote manquant installé : mieux");
+            Check(DeviceRules.IsPublishedInfName("oem12.inf") && DeviceRules.IsPublishedInfName("hdaudio.inf"), "noms de paquets valides");
+            Check(!DeviceRules.IsPublishedInfName(@"..\oem1.inf") && !DeviceRules.IsPublishedInfName(@"C:\x\a.inf") && !DeviceRules.IsPublishedInfName("a.exe"), "noms de paquets refusés");
+
             // Familles
             Check(DeviceRules.IsKind(DeviceKind.Son, "MEDIA", codec, null, "Realtek Audio"), "puce Realtek = son");
             Check(DeviceRules.IsKind(DeviceKind.Son, "SYSTEM", sst, null, "Intel® Smart Sound Technology for Digital Microphones"), "Intel Smart Sound = son");

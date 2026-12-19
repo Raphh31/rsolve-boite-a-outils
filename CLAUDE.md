@@ -37,6 +37,9 @@ Boîte à outils de dépannage Windows pour technicien, en **WinForms .NET Frame
 - Écriture disque : confirmation, et pour les opérations destructrices **mot à retaper** (`Dialogs.ConfirmTyped`). Partitions de Windows protégées, contrôle de la partition visée avant formatage/suppression (`VerifySelection`), jamais le lecteur d'où tourne l'appli.
 - Nettoyage : ne jamais suivre les liens (jonctions), ne jamais vider une racine de disque.
 - Dossiers passés à robocopy : `SafetyRules.QuoteFolder` (racine « F:\ » comprise).
+- Pilotes :
+  - Une mise à jour risquée n'est jamais cochée ni installée d'office : `DeviceRules.UpdateCaution` (son, disque, BIOS, carte graphique, facultatifs) et `CatalogSkips`.
+  - Toute installation de pilote passe par `Engine.Install` / `InstallVersion`, qui contrôlent le périphérique avant et après (`DriverGuard`) et remettent le pilote d'avant si ça casse. Ne pas installer de pilote en contournant ce contrôle.
 - Une ligne de script diskpart ne doit jamais contenir de retour à la ligne ; noms de volume passés par `SafeLabel`.
 
 ## Compiler et tester
