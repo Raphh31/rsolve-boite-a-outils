@@ -284,6 +284,10 @@ namespace Rsolve.Tests
             Check(!SafetyRules.IsUnusualRootFolder("$Recycle.Bin"), "dossiers système $ ignorés");
             Check(SafetyRules.HoldsRedirectedFolders(new[] { @"C:\Users\a\OneDrive\Bureau", @"C:\Users\a\OneDrive\Perso" }), "Bureau redirigé dans OneDrive");
             Check(!SafetyRules.HoldsRedirectedFolders(new[] { @"C:\Users\a\OneDrive\Perso" }), "OneDrive sans dossier redirigé");
+            Check(SafetyRules.QuoteFolder(@"D:\Sauvegarde\") == "\"D:\\Sauvegarde\"", "dossier : barre finale retirée");
+            Check(SafetyRules.QuoteFolder(@"F:\") == "\"F:\\\\\"", "racine : barre doublée devant le guillemet");
+            Check(SafetyRules.QuoteFolder("F:") == "\"F:\\\\\"", "lettre seule : traitée comme la racine");
+            Check(SafetyRules.QuoteFolder(@"\\nas\partage\") == "\"\\\\nas\\partage\"", "chemin réseau");
         }
         static void Clients()
         {

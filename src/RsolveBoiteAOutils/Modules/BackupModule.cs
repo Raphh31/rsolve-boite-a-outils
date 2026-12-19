@@ -29,7 +29,7 @@ namespace Rsolve.Modules
         readonly Item[] Folders = BackupJob.StandardFolders.Select(f => new Item { Name = f.Name, RelPath = f.RelPath, On = f.On }).ToArray();
 
         readonly ScrollPage _page = new ScrollPage();
-        readonly ComboBox _windows = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = 320, BackColor = Theme.Surface2, ForeColor = Theme.Text, FlatStyle = FlatStyle.Flat };
+        readonly ComboBox _windows = new DarkCombo { DropDownStyle = ComboBoxStyle.DropDownList, Width = 320, BackColor = Theme.Surface2, ForeColor = Theme.Text, FlatStyle = FlatStyle.Flat };
         readonly FlowLayoutPanel _profiles = new FlowLayoutPanel { AutoSize = true, BackColor = System.Drawing.Color.Transparent, WrapContents = true };
         readonly CheckBox _browsers = Ui.Check("Profils des navigateurs : favoris, historique, extensions (Chrome, Edge, Firefox)", true);
         readonly CheckBox _wifi = Ui.Check("Réseaux Wi-Fi enregistrés (avec leurs mots de passe, en clair)", false);
@@ -42,7 +42,7 @@ namespace Rsolve.Modules
         readonly Label _sizes = Ui.Muted("");
         readonly RButton _go = new RButton("Lancer la sauvegarde", true);
         readonly TextBox _restoreFrom = Ui.Input();
-        readonly ComboBox _restoreTo = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = 240, BackColor = Theme.Surface2, ForeColor = Theme.Text, FlatStyle = FlatStyle.Flat };
+        readonly ComboBox _restoreTo = new DarkCombo { DropDownStyle = ComboBoxStyle.DropDownList, Width = 240, BackColor = Theme.Surface2, ForeColor = Theme.Text, FlatStyle = FlatStyle.Flat };
         bool _busy;
 
         public override string Title => "Sauvegarde des données";

@@ -3,6 +3,9 @@
 Boîte à outils de diagnostic et de dépannage Windows, faite pour tourner sous Windows **et dans WinPE**.
 WinForms .NET Framework 4.8, thème sombre Rsolve, un seul exe.
 
+Tout est sombre : la barre de titre, les barres de défilement, les boîtes de message, les menus et les listes. Seules les fenêtres « Ouvrir » et « Choisir un dossier » restent celles de Windows.
+Les rapports HTML s'affichent aussi en sombre ; ils redeviennent blancs à l'impression et en PDF, pour le client.
+
 ## Télécharger
 
 Onglet **Releases** : `RsolveBoiteAOutils.exe`. Chaque push sur `main` recompile l'exe.

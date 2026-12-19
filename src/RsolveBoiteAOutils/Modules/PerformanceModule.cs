@@ -654,13 +654,13 @@ namespace Rsolve.Modules
                 "Mesure image par image avec PresentMon (Intel), sans rien injecter dans le jeu. Le plus simple : lance ton jeu, place-toi dans une scène, " +
                 "appuie sur Ctrl+Maj+F9 pour démarrer, rappuie pour arrêter (ou laisse la durée choisie s'écouler). Le rapport s'ouvre à la fin.");
 
-            _procCombo = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = 420, BackColor = Theme.Surface2, ForeColor = Theme.Text, FlatStyle = FlatStyle.Flat, Font = Theme.Body };
+            _procCombo = new DarkCombo { DropDownStyle = ComboBoxStyle.DropDownList, Width = 420, BackColor = Theme.Surface2, ForeColor = Theme.Text, FlatStyle = FlatStyle.Flat, Font = Theme.Body };
             var refresh = new RButton("Actualiser");
             refresh.Click += (s, e) => RefreshProcesses();
             c.Controls.Add(Ui.Label("Jeu (ou appli) à mesurer", Theme.Bold));
             c.Controls.Add(Ui.Row(_procCombo, refresh));
 
-            _durationCombo = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = 260, BackColor = Theme.Surface2, ForeColor = Theme.Text, FlatStyle = FlatStyle.Flat, Font = Theme.Body };
+            _durationCombo = new DarkCombo { DropDownStyle = ComboBoxStyle.DropDownList, Width = 260, BackColor = Theme.Surface2, ForeColor = Theme.Text, FlatStyle = FlatStyle.Flat, Font = Theme.Body };
             foreach (var d in Durations) _durationCombo.Items.Add(d.label);
             _durationCombo.SelectedIndex = 1;
             c.Controls.Add(Ui.Label("Durée", Theme.Bold));
@@ -981,7 +981,7 @@ namespace Rsolve.Modules
             var c = new Card("Test de chauffe du processeur",
                 "Fait travailler tous les cœurs à 100 % et surveille la température et la fréquence. Utile après un dépoussiérage ou un changement de pâte thermique, " +
                 "ou quand un PC chauffe, ralentit ou s'éteint tout seul. Arrêt automatique si le processeur dépasse 105 °C.");
-            _stressDuration = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = 180, BackColor = Theme.Surface2, ForeColor = Theme.Text, FlatStyle = FlatStyle.Flat, Font = Theme.Body };
+            _stressDuration = new DarkCombo { DropDownStyle = ComboBoxStyle.DropDownList, Width = 180, BackColor = Theme.Surface2, ForeColor = Theme.Text, FlatStyle = FlatStyle.Flat, Font = Theme.Body };
             foreach (var d in StressDurations) _stressDuration.Items.Add(d.label);
             _stressDuration.SelectedIndex = 2;
             _stressButton = new RButton("Lancer le test", true);

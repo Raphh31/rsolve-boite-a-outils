@@ -1,4 +1,5 @@
 using System;
+using System.Linq;
 using Microsoft.Win32;
 
 namespace Rsolve.Core
@@ -39,18 +40,37 @@ namespace Rsolve.Core
             catch { }
         }
 
+        /// <summary>
+        /// Sous-clés écrites par la boîte à outils : suivi des installations et empreintes des outils vérifiés.
+        /// Une autre appli Rsolve peut avoir les siennes sous SOFTWARE\Rsolve : elles ne sont pas touchées.
+        /// </summary>
+        static readonly string[] OwnSubKeys = { "BoiteAOutils", "OutilsVerifies" };
+
         public static bool RegistryPresent()
         {
-            try { using (var k = Registry.LocalMachine.OpenSubKey(RootKey)) return k != null; }
+            try
+            {
+                using (var k = Registry.LocalMachine.OpenSubKey(RootKey))
+                    return k != null && k.GetSubKeyNames().Any(n => OwnSubKeys.Contains(n, StringComparer.OrdinalIgnoreCase));
+            }
             catch { return false; }
         }
 
-        /// <summary>Retire toute la clé Rsolve du registre. Retourne un message d'erreur, ou null si c'est fait.</summary>
+        /// <summary>
+        /// Retire du registre ce que la boîte à outils y a écrit, puis la clé Rsolve si elle est vide.
+        /// Retourne un message d'erreur, ou null si c'est fait.
+        /// </summary>
         public static string RemoveRegistry()
         {
             try
             {
-                Registry.LocalMachine.DeleteSubKeyTree(RootKey, false);
+                using (var root = Registry.LocalMachine.OpenSubKey(RootKey, true))
+                {
+                    if (root == null) return null;
+                    foreach (var name in OwnSubKeys) root.DeleteSubKeyTree(name, false);
+                    if (root.SubKeyCount > 0 || root.ValueCount > 0) return null;
+                }
+                Registry.LocalMachine.DeleteSubKey(RootKey, false);
                 return null;
             }
             catch (Exception ex) { return ex.Message; }

@@ -114,6 +114,18 @@ namespace Rsolve.Core
             return (subfolderNames ?? Enumerable.Empty<string>()).Select(LastName).Any(redirected.Contains);
         }
 
+        /// <summary>
+        /// Dossier entre guillemets pour une ligne de commande (robocopy). Sans barre finale : « "D:\Dossier\" »
+        /// échapperait le guillemet. Une racine garde sa barre, doublée (« "F:\\" ») : « F: » tout court
+        /// voudrait dire « le dossier courant de F: », pas forcément la racine.
+        /// </summary>
+        public static string QuoteFolder(string path)
+        {
+            var p = (path ?? "").Replace("\"", "").Trim().TrimEnd('\\', '/');
+            if (p.Length == 2 && p[1] == ':') return "\"" + p + "\\\\\"";
+            return "\"" + p + "\"";
+        }
+
         /// <summary>Dernier élément d'un chemin, quel que soit le séparateur.</summary>
         static string LastName(string path)
         {

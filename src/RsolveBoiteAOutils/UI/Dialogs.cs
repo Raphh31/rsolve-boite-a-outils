@@ -60,7 +60,7 @@ namespace Rsolve.UI
             using (var f = Base(title, out var body, out _, out _))
             {
                 body.Controls.Add(Ui.Label(message, Theme.Body, Theme.Text, true));
-                var combo = new ComboBox
+                var combo = new DarkCombo
                 {
                     DropDownStyle = ComboBoxStyle.DropDownList,
                     BackColor = Theme.Surface2,

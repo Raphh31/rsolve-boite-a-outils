@@ -225,7 +225,7 @@ namespace Rsolve.Modules
                 list.Add(new Item
                 {
                     Name = "Clé Rsolve du registre",
-                    Detail = "Empreintes des outils vérifiés et suivi des installations (HKLM\\SOFTWARE\\Rsolve). Retirée en dernier.",
+                    Detail = "Empreintes des outils vérifiés et suivi des installations (HKLM\\SOFTWARE\\Rsolve). Retirée en dernier ; ce qu'une autre appli Rsolve y aurait rangé reste en place.",
                     On = true,
                     Last = true,
                     Remove = log => Footprint.RemoveRegistry(),
@@ -377,7 +377,7 @@ namespace Rsolve.Modules
                 Log("Déplacement des fiches…");
                 int code;
                 using (Operations.Begin("Déplacement des fiches clients"))
-                    code = await Runner.RunAsync(Runner.Sys("robocopy.exe"), "\"" + old.TrimEnd('\\') + "\" \"" + dir.TrimEnd('\\') + "\" /E /MOVE /XJ /R:1 /W:1 /NP /NFL /NDL", Log);
+                    code = await Runner.RunAsync(Runner.Sys("robocopy.exe"), SafetyRules.QuoteFolder(old) + " " + SafetyRules.QuoteFolder(dir) + " /E /MOVE /XJ /R:1 /W:1 /NP /NFL /NDL", Log);
                 Log(code < 8 ? "Fiches déplacées." : "Déplacement incomplet (code " + code + ") : vérifie les deux dossiers.");
             }
             await RefreshAsync();

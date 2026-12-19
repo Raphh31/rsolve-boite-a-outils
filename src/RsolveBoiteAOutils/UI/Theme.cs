@@ -390,6 +390,73 @@ namespace Rsolve.UI
         }
     }
 
+    /// <summary>
+    /// Liste déroulante aux couleurs du thème. En style « Flat », celle de Windows garde un bouton et un cadre
+    /// gris clair, et la ligne choisie en bleu : on repeint le cadre et la flèche, et on dessine les lignes.
+    /// </summary>
+    public class DarkCombo : ComboBox
+    {
+        bool _hover;
+
+        public DarkCombo()
+        {
+            DropDownStyle = ComboBoxStyle.DropDownList;
+            FlatStyle = FlatStyle.Flat;
+            DrawMode = DrawMode.OwnerDrawFixed;
+            BackColor = Theme.Surface2;
+            ForeColor = Theme.Text;
+            Font = Theme.Body;
+            MouseEnter += (s, e) => { _hover = true; Invalidate(); };
+            MouseLeave += (s, e) => { _hover = false; Invalidate(); };
+        }
+
+        protected override void OnFontChanged(EventArgs e)
+        {
+            base.OnFontChanged(e);
+            ItemHeight = Math.Max(18, TextRenderer.MeasureText("Ag", Font).Height + 4);
+        }
+
+        protected override void OnGotFocus(EventArgs e) { base.OnGotFocus(e); Invalidate(); }
+        protected override void OnLostFocus(EventArgs e) { base.OnLostFocus(e); Invalidate(); }
+        protected override void OnEnabledChanged(EventArgs e) { base.OnEnabledChanged(e); Invalidate(); }
+
+        protected override void OnDrawItem(DrawItemEventArgs e)
+        {
+            if (e.Index < 0) { using (var b = new SolidBrush(BackColor)) e.Graphics.FillRectangle(b, e.Bounds); return; }
+            var editPart = (e.State & DrawItemState.ComboBoxEdit) != 0;
+            var selected = !editPart && (e.State & DrawItemState.Selected) != 0;
+            using (var b = new SolidBrush(selected ? Theme.Hover : BackColor)) e.Graphics.FillRectangle(b, e.Bounds);
+            var color = !Enabled ? Theme.Muted : ForeColor;
+            TextRenderer.DrawText(e.Graphics, GetItemText(Items[e.Index]), Font, new Rectangle(e.Bounds.X + 4, e.Bounds.Y, e.Bounds.Width - 6, e.Bounds.Height), color,
+                TextFormatFlags.VerticalCenter | TextFormatFlags.Left | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
+        }
+
+        protected override void WndProc(ref Message m)
+        {
+            base.WndProc(ref m);
+            // Après le dessin de Windows : cadre et bouton repeints par-dessus
+            if (m.Msg != 0x000F || !IsHandleCreated) return;   // WM_PAINT
+            try
+            {
+                using (var g = Graphics.FromHwnd(Handle))
+                {
+                    var r = ClientRectangle;
+                    if (r.Width < 20 || r.Height < 8) return;
+                    var w = SystemInformation.VerticalScrollBarWidth;
+                    var btn = new Rectangle(r.Width - w - 1, 1, w, r.Height - 2);
+                    using (var b = new SolidBrush(_hover && Enabled ? Theme.Hover : BackColor)) g.FillRectangle(b, btn);
+                    using (var p = new Pen(BackColor)) g.DrawRectangle(p, 1, 1, r.Width - 3, r.Height - 3);
+                    using (var p = new Pen(Focused || DroppedDown ? Theme.Accent : _hover && Enabled ? Theme.Muted : Theme.Line)) g.DrawRectangle(p, 0, 0, r.Width - 1, r.Height - 1);
+                    g.SmoothingMode = SmoothingMode.AntiAlias;
+                    int cx = btn.X + btn.Width / 2, cy = btn.Y + btn.Height / 2;
+                    using (var p = new Pen(Enabled ? Theme.Text : Theme.Muted, 1.6f) { StartCap = LineCap.Round, EndCap = LineCap.Round })
+                        g.DrawLines(p, new[] { new Point(cx - 4, cy - 2), new Point(cx, cy + 2), new Point(cx + 4, cy - 2) });
+                }
+            }
+            catch { }
+        }
+    }
+
     public static class Ui
     {
         public static Label Label(string text, Font font = null, Color? color = null, bool wrap = false)

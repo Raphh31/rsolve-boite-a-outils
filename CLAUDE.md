@@ -11,6 +11,7 @@ Boîte à outils de dépannage Windows pour technicien, en **WinForms .NET Frame
 - `Pilotes/` : moteur repris de Rsolve Pilotes (namespace `RsolvePilotes.*`) : Windows Update, Catalogue, sauvegardes, mise à jour de l'appli, `Security.cs` (dossiers temporaires protégés, signatures, empreintes).
 - `Modules/` : un écran par module (`ModuleView`), déclaré dans `UI/MainForm.cs` (`AddModule`, avec `winpe: false` si le module n'a pas de sens dans WinPE), rangé dans un des blocs du menu (`AddSection` : Diagnostiquer, Réparer, Sauver et installer). `MainForm.Current.Open("Titre")` ouvre un autre module.
 - `UI/` : thème sombre Rsolve (`Theme`, `Card`, `RButton`, `VStack`, `Ui.*`), `Dialogs` (saisie, choix, confirmations).
+  `DarkWindows` assombrit ce que Windows dessine lui-même (barre de titre, barres de défilement, barres de progression) ; `DarkMessageBox` remplace `MessageBox`.
 - `tests/Logique/` : tests de la logique pure, compilés en .NET 8 (liste des fichiers inclus dans `Logique.csproj`).
 - `winpe/Creer-cle-WinPE.ps1` : création de la clé WinPE (intégré dans l'exe comme ressource).
 
@@ -18,6 +19,11 @@ Boîte à outils de dépannage Windows pour technicien, en **WinForms .NET Frame
 
 - Textes de l'interface, commentaires et messages de commit **en français simple**, tutoiement, sans jargon inutile (le README et les modules montrent le ton).
 - Garder le style existant : `Ui.Label`, `Ui.Muted`, `Card`, `RButton`, `Dialogs.*`, `Safe(...)` pour revenir sur le fil de l'interface, `Log(...)` vers la console du module.
+- Rien de blanc à l'écran :
+  - Boîtes de message : `DarkMessageBox.Show(...)`. Jamais `MessageBox.Show`, sauf dans le rapport de plantage de `Program.cs`.
+  - Contrôles : `Ui.Check` (case à cocher), `DarkCombo` (liste déroulante), `Ui.Menu()` (menu contextuel), `Ui.Tips()` (infobulles).
+  - Nouvelle fenêtre : appeler `DarkWindows.Apply(this)` dans le constructeur. Les `Dialogs` le font déjà.
+  - Rapport HTML : finir le `<style>` par `ReportStyle.DarkScreenCss`. Le rapport est alors sombre à l'écran et blanc à l'impression. `ReportStyle.LogoTags()` donne le logo adapté à chaque cas.
 - Ce qui est fait pendant la séance va dans `InterventionLog.Add(...)` (repris dans le rapport d'intervention).
 - Tout ce que l'appli installe sur le PC du client est noté avec `Footprint.Remember(...)` (seulement s'il n'y était pas avant) et doit pouvoir être retiré par la Fin d'intervention (`EndModule.Detect`).
 - Toute opération longue ou qui écrit sur un disque : `using (Operations.Begin("nom")) { … }` pour que la fermeture de la fenêtre demande confirmation.
@@ -30,6 +36,7 @@ Boîte à outils de dépannage Windows pour technicien, en **WinForms .NET Frame
 - Téléchargements en HTTPS ; vérification de signature (`Authenticode.IsSignedBy`) ou d'empreinte (`TrustStore`, SHA-256 de la release).
 - Écriture disque : confirmation, et pour les opérations destructrices **mot à retaper** (`Dialogs.ConfirmTyped`). Partitions de Windows protégées, contrôle de la partition visée avant formatage/suppression (`VerifySelection`), jamais le lecteur d'où tourne l'appli.
 - Nettoyage : ne jamais suivre les liens (jonctions), ne jamais vider une racine de disque.
+- Dossiers passés à robocopy : `SafetyRules.QuoteFolder` (racine « F:\ » comprise).
 - Une ligne de script diskpart ne doit jamais contenir de retour à la ligne ; noms de volume passés par `SafeLabel`.
 
 ## Compiler et tester

@@ -32,7 +32,7 @@ namespace Rsolve.Disks
         static readonly (string label, long bytes)[] Sizes = { ("256 Mo", 256L << 20), ("1 Go", 1L << 30), ("4 Go", 4L << 30) };
         static readonly (string label, int seconds)[] DurationsList = { ("3 s par test", 3), ("5 s par test", 5) };
 
-        static ComboBox Combo(int width) => new ComboBox
+        static ComboBox Combo(int width) => new DarkCombo
         {
             DropDownStyle = ComboBoxStyle.DropDownList,
             Width = width,

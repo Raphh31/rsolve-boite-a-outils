@@ -280,7 +280,7 @@ namespace Rsolve.Modules
         }
 
         /// <summary>Exclut le dossier de la sauvegarde : s'il est rangé dans un dossier copié, robocopy le recopierait dans lui-même.</summary>
-        static string NotInto(string target) => "/XD \"" + target.TrimEnd('\\') + "\"";
+        static string NotInto(string target) => "/XD " + SafetyRules.QuoteFolder(target);
 
         /// <summary>Vrai si path est dans folder (ou est folder).</summary>
         public static bool IsInside(string path, string folder)
@@ -299,7 +299,7 @@ namespace Rsolve.Modules
         /// </summary>
         public static Task<int> RobocopyFiles(string from, string to, string files, Action<string> log, params string[] extra)
         {
-            var args = "\"" + from.TrimEnd('\\') + "\" \"" + to.TrimEnd('\\') + "\"" + (string.IsNullOrEmpty(files) ? "" : " " + files)
+            var args = SafetyRules.QuoteFolder(from) + " " + SafetyRules.QuoteFolder(to) + (string.IsNullOrEmpty(files) ? "" : " " + files)
                        + " /E /R:1 /W:1 /XJ /XA:O /MT:8 /NP /NFL /NDL /XF desktop.ini thumbs.db ntuser.* " + string.Join(" ", extra);
             return Runner.RunAsync(Runner.Sys("robocopy.exe"), args, log);
         }
