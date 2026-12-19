@@ -161,7 +161,7 @@ namespace Rsolve.Modules
             };
 
             // Clic droit sur une mise à jour : l'ignorer
-            var menu = new ContextMenuStrip();
+            var menu = Ui.Menu();
             var ignoreVersion = new ToolStripMenuItem("Ignorer cette version");
             var ignoreDevice = new ToolStripMenuItem("Ignorer ce périphérique (toutes les versions)");
             menu.Items.Add(ignoreVersion);

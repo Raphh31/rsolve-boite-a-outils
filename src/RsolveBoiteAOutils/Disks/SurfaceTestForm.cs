@@ -42,6 +42,7 @@ namespace Rsolve.Disks
 
         public SurfaceTestForm(DiskInfo d)
         {
+            DarkWindows.Apply(this);
             _disk = d;
             Text = "Test de surface : " + d.Title;
             BackColor = Theme.Bg;
@@ -208,7 +209,7 @@ namespace Rsolve.Disks
                 }
                 Runner.Open(file);
             }
-            catch (Exception ex) { MessageBox.Show(this, "Enregistrement impossible : " + ex.Message, "Rsolve"); }
+            catch (Exception ex) { DarkMessageBox.Show(this, "Enregistrement impossible : " + ex.Message, "Rsolve"); }
         }
 
         /// <summary>Grille de petites cases : chaque case représente une portion du disque.</summary>

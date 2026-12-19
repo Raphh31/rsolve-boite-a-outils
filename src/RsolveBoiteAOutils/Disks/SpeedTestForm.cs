@@ -44,6 +44,7 @@ namespace Rsolve.Disks
 
         public SpeedTestForm(DiskInfo d)
         {
+            DarkWindows.Apply(this);
             _disk = d;
             Text = "Test de vitesse : " + d.Title;
             BackColor = Theme.Bg;

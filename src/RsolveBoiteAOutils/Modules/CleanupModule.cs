@@ -182,7 +182,7 @@ namespace Rsolve.Modules
             var selected = _targets.Where(t => t.Box.Checked).ToList();
             if (selected.Count == 0) return;
             foreach (var t in selected.Where(x => x.Confirm != null))
-                if (MessageBox.Show(FindForm(), t.Confirm, "Rsolve", MessageBoxButtons.YesNo, MessageBoxIcon.Warning) != DialogResult.Yes) t.Box.Checked = false;
+                if (DarkMessageBox.Show(FindForm(), t.Confirm, "Rsolve", MessageBoxButtons.YesNo, MessageBoxIcon.Warning) != DialogResult.Yes) t.Box.Checked = false;
             selected = _targets.Where(t => t.Box.Checked).ToList();
 
             _clean.Enabled = false;

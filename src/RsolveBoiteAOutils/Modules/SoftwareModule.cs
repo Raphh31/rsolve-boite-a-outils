@@ -321,8 +321,8 @@ namespace Rsolve.Modules
         {
             if (_grid.SelectedRows.Count == 0 || !(_grid.SelectedRows[0].Tag is App a)) return;
             var cmd = !string.IsNullOrEmpty(a.Uninstall) ? a.Uninstall : a.QuietUninstall;
-            if (string.IsNullOrEmpty(cmd)) { MessageBox.Show(FindForm(), "Ce logiciel ne fournit pas de désinstallateur.", "Rsolve"); return; }
-            if (MessageBox.Show(FindForm(), "Désinstaller « " + a.Name + " » ?\n\nLe désinstallateur du logiciel va s'ouvrir.", "Rsolve",
+            if (string.IsNullOrEmpty(cmd)) { DarkMessageBox.Show(FindForm(), "Ce logiciel ne fournit pas de désinstallateur.", "Rsolve"); return; }
+            if (DarkMessageBox.Show(FindForm(), "Désinstaller « " + a.Name + " » ?\n\nLe désinstallateur du logiciel va s'ouvrir.", "Rsolve",
                     MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
             // Les désinstallateurs MSI passent par msiexec /I : on force /X pour désinstaller
             if (cmd.IndexOf("msiexec", StringComparison.OrdinalIgnoreCase) >= 0)

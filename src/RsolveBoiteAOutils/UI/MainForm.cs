@@ -49,6 +49,7 @@ namespace Rsolve.UI
         public MainForm()
         {
             Current = this;
+            DarkWindows.Apply(this);
             Text = "Rsolve Boîte à outils" + (Env.IsWinPE ? " (WinPE)" : "");
             BackColor = Theme.Bg;
             ForeColor = Theme.Text;
@@ -166,7 +167,7 @@ namespace Rsolve.UI
             if (e.CloseReason == CloseReason.WindowsShutDown || e.CloseReason == CloseReason.ApplicationExitCall) return;
             var running = Operations.Current();
             if (running.Length == 0) return;
-            var answer = MessageBox.Show(this,
+            var answer = DarkMessageBox.Show(this,
                 "Opération en cours : " + string.Join(", ", running) + ".\n\n"
                 + "Fermer maintenant peut laisser un disque ou des fichiers dans un état incomplet (un clonage ou une restauration interrompus rendent le disque de destination inutilisable).\n\n"
                 + "Fermer quand même ?",
@@ -192,12 +193,12 @@ namespace Rsolve.UI
         async System.Threading.Tasks.Task ApplyUpdateAsync()
         {
             if (_update == null) return;
-            if (MessageBox.Show(this, "Installer la version " + _update.Version.ToString(3) + " ? La boîte à outils va se fermer puis se relancer.",
+            if (DarkMessageBox.Show(this, "Installer la version " + _update.Version.ToString(3) + " ? La boîte à outils va se fermer puis se relancer.",
                     "Rsolve", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
             var info = _update;
             var r = await System.Threading.Tasks.Task.Run(() => RsolvePilotes.Services.UpdateService.Apply(info));
             if (r.Ok) Application.Exit();
-            else MessageBox.Show(this, r.Message, "Rsolve", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            else DarkMessageBox.Show(this, r.Message, "Rsolve", MessageBoxButtons.OK, MessageBoxIcon.Warning);
         }
 
         readonly Button _endButton = NavButton("Fin d'intervention", true);

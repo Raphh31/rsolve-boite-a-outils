@@ -269,7 +269,7 @@ namespace Rsolve.Modules
             var running = Operations.Current();
             if (running.Length > 0)
             {
-                MessageBox.Show(FindForm(), "Opération en cours : " + string.Join(", ", running) + ".\n\nAttends qu'elle se termine avant de finir l'intervention.", "Rsolve", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                DarkMessageBox.Show(FindForm(), "Opération en cours : " + string.Join(", ", running) + ".\n\nAttends qu'elle se termine avant de finir l'intervention.", "Rsolve", MessageBoxButtons.OK, MessageBoxIcon.Warning);
                 return;
             }
             var chosen = _list.Where(i => i.Box != null && i.Box.Checked).OrderBy(i => i.Last).ToList();
@@ -340,13 +340,13 @@ namespace Rsolve.Modules
             var p = _prot ?? ClientFiles.CheckProtection();
             if (p.BootKey)
             {
-                MessageBox.Show(FindForm(), "Cette clé démarre WinPE : chiffrée, elle ne démarrerait plus.\n\nRange plutôt les fiches clients sur une deuxième clé (ou une partition) chiffrée avec BitLocker, avec « Changer de dossier ».",
+                DarkMessageBox.Show(FindForm(), "Cette clé démarre WinPE : chiffrée, elle ne démarrerait plus.\n\nRange plutôt les fiches clients sur une deuxième clé (ou une partition) chiffrée avec BitLocker, avec « Changer de dossier ».",
                     "Rsolve", MessageBoxButtons.OK, MessageBoxIcon.Information);
                 return;
             }
             if (!p.CanEncryptHere)
             {
-                MessageBox.Show(FindForm(), "Windows Famille ne sait pas chiffrer une clé (il sait seulement l'ouvrir).\n\nFais-le depuis un PC sous Windows Pro : clic droit sur la clé > Activer BitLocker.",
+                DarkMessageBox.Show(FindForm(), "Windows Famille ne sait pas chiffrer une clé (il sait seulement l'ouvrir).\n\nFais-le depuis un PC sous Windows Pro : clic droit sur la clé > Activer BitLocker.",
                     "Rsolve", MessageBoxButtons.OK, MessageBoxIcon.Information);
                 return;
             }
@@ -368,7 +368,7 @@ namespace Rsolve.Modules
 
             var old = ClientFiles.BaseDir;
             if (string.Equals(Path.GetFullPath(old).TrimEnd('\\'), Path.GetFullPath(dir).TrimEnd('\\'), StringComparison.OrdinalIgnoreCase)) return;
-            if (BackupJob.IsInside(dir, old)) { MessageBox.Show(FindForm(), "Choisis un dossier en dehors du dossier actuel des fiches.", "Rsolve"); return; }
+            if (BackupJob.IsInside(dir, old)) { DarkMessageBox.Show(FindForm(), "Choisis un dossier en dehors du dossier actuel des fiches.", "Rsolve"); return; }
             ClientFiles.SetBaseDir(dir);
             var hasOld = Directory.Exists(old) && Directory.EnumerateDirectories(old).Any();
             if (hasOld && Dialogs.Confirm(FindForm(), "Déplacer les fiches existantes (" + old + ") vers " + dir + " ?\n\nElles ne resteront pas en double sur l'ancien emplacement."))

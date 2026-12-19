@@ -30,7 +30,7 @@ h2{font-size:17px;margin:0 0 4px} .card{background:#fff;border:1px solid #DCE4EC
 ul{margin:6px 0 0 18px;padding:0;font-size:13.5px} table{width:100%;border-collapse:collapse;font-size:12px;margin-top:10px}
 th{background:#0F2A44;color:#fff;text-align:left;padding:6px} td{padding:5px 6px;border-bottom:1px solid #EEF2F6}
 tr.alert td{background:#FFF3D6} footer{color:#8CA3BA;font-size:12px;text-align:center;margin-top:28px}
-</style></head><body><div class=""wrap"">");
+").Append(ReportStyle.DarkScreenCss).Append(@"</style></head><body><div class=""wrap"">");
             sb.Append("<h1>Santé des disques : ").Append(E(Environment.MachineName)).Append("</h1>")
               .Append("<div class=\"sub\">Rapport Rsolve Boîte à outils du ").Append(DateTime.Now.ToString("dd/MM/yyyy à HH:mm")).Append("</div>");
 

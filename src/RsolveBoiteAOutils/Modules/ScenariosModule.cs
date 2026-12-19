@@ -61,7 +61,7 @@ namespace Rsolve.Modules
         readonly ScrollPage _page = new ScrollPage();
         readonly TextBox _console = Ui.Console();
         readonly List<Scenario> _scenarios = new List<Scenario>();
-        readonly ToolTip _tips = new ToolTip { AutoPopDelay = 20000, InitialDelay = 300 };
+        readonly ToolTip _tips = Ui.Tips();
         HashSet<string> _pack = new HashSet<string>(SoftwareModule.Pack.Where(p => p.on).Select(p => p.id), StringComparer.OrdinalIgnoreCase);
         bool _busy;
 
@@ -171,7 +171,7 @@ namespace Rsolve.Modules
 
         async Task RunAsync(Scenario sc)
         {
-            if (_busy) { MessageBox.Show(FindForm(), "Un scénario est déjà en cours.", "Rsolve"); return; }
+            if (_busy) { DarkMessageBox.Show(FindForm(), "Un scénario est déjà en cours.", "Rsolve"); return; }
             if (!sc.Steps.Any(s => s.Box.Checked)) return;
             var ctx = new Ctx { Owner = FindForm(), Log = Log };
             if (sc.Prepare != null && !sc.Prepare(ctx)) return;

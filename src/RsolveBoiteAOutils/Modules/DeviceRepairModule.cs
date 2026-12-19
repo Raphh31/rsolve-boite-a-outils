@@ -183,7 +183,7 @@ namespace Rsolve.Modules
         {
             if (_busy) return;
             var running = Operations.Current();
-            if (running.Length > 0) { MessageBox.Show(FindForm(), "Opération en cours : " + string.Join(", ", running) + ".", "Rsolve"); return; }
+            if (running.Length > 0) { DarkMessageBox.Show(FindForm(), "Opération en cours : " + string.Join(", ", running) + ".", "Rsolve"); return; }
             _busy = true;
             SetButtons(false);
             _console.Clear();

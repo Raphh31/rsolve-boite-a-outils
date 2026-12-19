@@ -183,7 +183,7 @@ namespace Rsolve.Modules
             }
             catch (Exception ex)
             {
-                MessageBox.Show(FindForm(), "Modification impossible : " + ex.Message, "Rsolve", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                DarkMessageBox.Show(FindForm(), "Modification impossible : " + ex.Message, "Rsolve", MessageBoxButtons.OK, MessageBoxIcon.Warning);
             }
         }
 
@@ -193,7 +193,7 @@ namespace Rsolve.Modules
             if (!string.IsNullOrEmpty(e.FilePath) && File.Exists(e.FilePath))
                 Runner.Open("explorer.exe", "/select,\"" + e.FilePath + "\"");
             else
-                MessageBox.Show(FindForm(), "Fichier introuvable : " + e.Command, "Rsolve");
+                DarkMessageBox.Show(FindForm(), "Fichier introuvable : " + e.Command, "Rsolve");
         }
 
         static string ExtractPath(string cmd)

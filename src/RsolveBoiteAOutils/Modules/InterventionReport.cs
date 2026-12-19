@@ -40,13 +40,7 @@ namespace Rsolve.Modules
         {
             var pc = ClientFiles.Current;
             var client = (Session.Client ?? "").Trim();
-            string logo = "";
-            try
-            {
-                using (var s = Assembly.GetExecutingAssembly().GetManifestResourceStream("Rsolve.logo-clair.png"))
-                    if (s != null) { var ms = new MemoryStream(); s.CopyTo(ms); logo = "data:image/png;base64," + Convert.ToBase64String(ms.ToArray()); }
-            }
-            catch { }
+            var logo = ReportStyle.LogoTags();
 
             var sb = new StringBuilder();
             sb.Append(@"<!DOCTYPE html><html lang=""fr""><head><meta charset=""utf-8""><title>Rapport d'intervention</title><style>
@@ -60,11 +54,11 @@ td{padding:8px 10px;border-bottom:1px solid #E8EEF3;vertical-align:top} td.s{wid
 ul{margin:0;padding-left:20px;font-size:14px;line-height:1.7} footer{margin-top:40px;color:#8CA3BA;font-size:12px;text-align:center}
 .arrow{color:#14B8A6;font-weight:600;padding:0 6px}
 @media print{body{padding:0}}
-</style></head><body><div class=""wrap"">");
+").Append(ReportStyle.DarkScreenCss).Append(@"</style></head><body><div class=""wrap"">");
             sb.Append("<header><div><h1>Rapport d'intervention</h1><div class=\"sub\">")
               .Append(client.Length > 0 ? "Client : " + E(client) + " · " : "")
               .Append(DateTime.Now.ToString("dd/MM/yyyy")).Append("</div></div>");
-            if (logo.Length > 0) sb.Append("<img src=\"").Append(logo).Append("\" alt=\"Rsolve\">");
+            if (logo.Length > 0) sb.Append(logo);
             sb.Append("</header>");
             sb.Append("<div class=\"sub\">").Append(E(Session.PcLine.Length > 0 ? Session.PcLine : PcChecks.PcLine())).Append("</div>");
             if (pc.Serial.Length > 0) sb.Append("<div class=\"sub\">Numéro de série : ").Append(E(pc.Serial)).Append("</div>");

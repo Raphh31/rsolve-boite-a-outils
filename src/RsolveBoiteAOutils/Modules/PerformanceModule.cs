@@ -243,14 +243,14 @@ namespace Rsolve.Modules
                       "Il remplace WinRing0, que Windows Defender bloque désormais.\n\n" +
                       "Il permet de lire la température du processeur et les sondes de la carte mère (ventilateurs, tensions).\n" +
                       "Il se désinstalle comme un logiciel normal (Paramètres > Applications).\n\nL'installer maintenant ?";
-            if (MessageBox.Show(FindForm(), msg, "Rsolve", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
+            if (DarkMessageBox.Show(FindForm(), msg, "Rsolve", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
             _bPawn.Enabled = false;
             _pPawn.Set("Installation de PawnIO…", Theme.Muted, Theme.Surface2);
             var err = await Task.Run(() => PawnIO.Install(l => Safe(() => _pPawn.Set(l, Theme.Muted, Theme.Surface2))));
             _bPawn.Enabled = true;
             if (err != null)
             {
-                MessageBox.Show(FindForm(), err, "Rsolve", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                DarkMessageBox.Show(FindForm(), err, "Rsolve", MessageBoxButtons.OK, MessageBoxIcon.Warning);
             }
             else
             {
@@ -272,13 +272,13 @@ namespace Rsolve.Modules
                 var ok = await Task.Run(() => RtssApp.Start());
                 _headerTicks = 0;
                 UpdateHeader();
-                if (!ok) MessageBox.Show(FindForm(), "RTSS ne répond pas. Lance-le à la main puis réessaie.", "Rsolve", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                if (!ok) DarkMessageBox.Show(FindForm(), "RTSS ne répond pas. Lance-le à la main puis réessaie.", "Rsolve", MessageBoxButtons.OK, MessageBoxIcon.Warning);
                 return ok;
             }
 
             var ask = "RivaTuner Statistics Server (RTSS) n'est pas installé. C'est lui qui dessine les infos dans le jeu " +
                       "(gratuit, utilisé par MSI Afterburner, toléré par les anti-triche).\n\nL'installer maintenant avec winget ?";
-            if (MessageBox.Show(FindForm(), ask, "Rsolve", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return false;
+            if (DarkMessageBox.Show(FindForm(), ask, "Rsolve", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return false;
 
             _bRtss.Enabled = false;
             _pRtss.Set("Installation de RTSS…", Theme.Muted, Theme.Surface2);
@@ -292,7 +292,7 @@ namespace Rsolve.Modules
                 var text = code == 9009
                     ? "winget est introuvable sur ce PC. La page officielle de RTSS (Guru3D) va s'ouvrir : télécharge-le uniquement là, il existe de faux sites."
                     : "L'installation automatique n'a pas abouti (code " + code + "). La page officielle de RTSS (Guru3D) va s'ouvrir.";
-                MessageBox.Show(FindForm(), text, "Rsolve", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                DarkMessageBox.Show(FindForm(), text, "Rsolve", MessageBoxButtons.OK, MessageBoxIcon.Information);
                 Runner.Open(RtssApp.OfficialPage);
                 _headerTicks = 0;
                 UpdateHeader();
@@ -1014,7 +1014,7 @@ namespace Rsolve.Modules
             {
                 var msg = "La température du processeur n'est pas lisible" + (PawnIO.InstalledVersion() == null ? " (il faut le pilote PawnIO, bouton en haut)" : "") +
                           ".\nSans elle, le test ne peut pas surveiller la chauffe ni s'arrêter tout seul. Le lancer quand même ?";
-                if (MessageBox.Show(FindForm(), msg, "Rsolve", MessageBoxButtons.YesNo, MessageBoxIcon.Warning) != DialogResult.Yes) return;
+                if (DarkMessageBox.Show(FindForm(), msg, "Rsolve", MessageBoxButtons.YesNo, MessageBoxIcon.Warning) != DialogResult.Yes) return;
             }
             _stressSamples = new List<KeyMetrics>();
             _stressSeconds = StressDurations[Math.Max(0, _stressDuration.SelectedIndex)].seconds;

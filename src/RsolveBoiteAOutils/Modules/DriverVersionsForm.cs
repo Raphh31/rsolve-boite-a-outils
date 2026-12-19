@@ -27,6 +27,7 @@ namespace Rsolve.Modules
 
         public DriverVersionsForm(InstalledDriver driver, Engine engine)
         {
+            DarkWindows.Apply(this);
             _driver = driver;
             _engine = engine;
             Text = "Versions du pilote : " + driver.DeviceName;

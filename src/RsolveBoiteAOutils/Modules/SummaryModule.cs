@@ -179,7 +179,7 @@ namespace Rsolve.Modules
             }
             catch (Exception ex)
             {
-                MessageBox.Show(FindForm(), "Rapport impossible : " + ex.Message, "Rsolve", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                DarkMessageBox.Show(FindForm(), "Rapport impossible : " + ex.Message, "Rsolve", MessageBoxButtons.OK, MessageBoxIcon.Warning);
             }
             finally { _export.Enabled = true; }
         }

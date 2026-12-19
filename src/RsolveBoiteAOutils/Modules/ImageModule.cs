@@ -68,7 +68,7 @@ namespace Rsolve.Modules
 
         async Task Guard(string name, Func<Task> action)
         {
-            if (_busy) { MessageBox.Show(FindForm(), "Une opération est déjà en cours.", "Rsolve"); return; }
+            if (_busy) { DarkMessageBox.Show(FindForm(), "Une opération est déjà en cours.", "Rsolve"); return; }
             _busy = true;
             try { using (Operations.Begin(name)) await action(); }
             catch (Exception ex) { Log("Erreur : " + ex.Message); }
@@ -123,7 +123,7 @@ namespace Rsolve.Modules
             var letter = src.Substring(0, 1);
             if (!Env.IsWinPE && letter.Equals(SysLetter, StringComparison.OrdinalIgnoreCase))
             {
-                MessageBox.Show(FindForm(), "C'est la partition de Windows en cours : sa capture doit se faire depuis la clé WinPE Rsolve.", "Rsolve");
+                DarkMessageBox.Show(FindForm(), "C'est la partition de Windows en cours : sa capture doit se faire depuis la clé WinPE Rsolve.", "Rsolve");
                 return;
             }
             var dstVol = Dialogs.Choice(FindForm(), "Capturer", "Disque où enregistrer l'image (pas le même) :", vols.Where(v => !v.StartsWith(letter)).ToArray());
@@ -169,7 +169,7 @@ namespace Rsolve.Modules
             var letter = target.Substring(0, 1);
             if (!Env.IsWinPE && letter.Equals(SysLetter, StringComparison.OrdinalIgnoreCase))
             {
-                MessageBox.Show(FindForm(), "Impossible de restaurer sur la partition de Windows en cours. Passe par la clé WinPE.", "Rsolve");
+                DarkMessageBox.Show(FindForm(), "Impossible de restaurer sur la partition de Windows en cours. Passe par la clé WinPE.", "Rsolve");
                 return;
             }
             if (!Dialogs.ConfirmTyped(FindForm(), "La partition " + letter + ": va être formatée puis remplie avec l'image " + Path.GetFileName(wim) + "." + PartitionService.ContentWarning(letter[0]), "RESTAURER " + letter.ToUpperInvariant())) return;
@@ -248,7 +248,7 @@ namespace Rsolve.Modules
             var src = disks.First(d => Desc(d) == srcPick);
             if (src.HoldsWindows && !Env.IsWinPE)
             {
-                MessageBox.Show(FindForm(), "Ce disque contient le Windows en cours : le cloner pendant qu'il tourne donnerait une copie incohérente. Démarre sur la clé WinPE Rsolve.", "Rsolve");
+                DarkMessageBox.Show(FindForm(), "Ce disque contient le Windows en cours : le cloner pendant qu'il tourne donnerait une copie incohérente. Démarre sur la clé WinPE Rsolve.", "Rsolve");
                 return;
             }
             var app = AppLetter;

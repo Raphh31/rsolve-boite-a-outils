@@ -69,6 +69,8 @@ namespace Rsolve.UI
             SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.UserPaint, true);
             MouseEnter += (s, e) => { _hover = true; Invalidate(); };
             MouseLeave += (s, e) => { _hover = false; Invalidate(); };
+            GotFocus += (s, e) => Invalidate();
+            LostFocus += (s, e) => Invalidate();
         }
 
         public bool Primary { get => _primary; set { _primary = value; Font = value ? Theme.Bold : Theme.Body; Invalidate(); } }
@@ -91,7 +93,8 @@ namespace Rsolve.UI
                 else
                 {
                     fill = _hover ? Theme.Hover : (Parent?.BackColor ?? Theme.Bg);
-                    border = _hover ? Theme.Accent : Theme.Line;
+                    // Bord turquoise au survol et quand le bouton a le focus clavier (Tab)
+                    border = _hover || Focused ? Theme.Accent : Theme.Line;
                     text = Theme.Text;
                 }
                 if (!Enabled) { fill = Theme.Mix(fill, Theme.Bg, 0.5); text = Theme.Mix(text, Theme.Bg, 0.5); border = Theme.Mix(border, Theme.Bg, 0.5); }
@@ -331,6 +334,62 @@ namespace Rsolve.UI
         }
     }
 
+    /// <summary>Case à cocher dessinée aux couleurs du thème (celle de Windows garde un carré blanc).</summary>
+    public class DarkCheck : CheckBox
+    {
+        bool _hover;
+
+        public DarkCheck()
+        {
+            SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.UserPaint | ControlStyles.ResizeRedraw, true);
+            MouseEnter += (s, e) => { _hover = true; Invalidate(); };
+            MouseLeave += (s, e) => { _hover = false; Invalidate(); };
+        }
+
+        public override Size GetPreferredSize(Size proposed)
+        {
+            var t = TextRenderer.MeasureText(Text ?? "", Font, Size.Empty, TextFormatFlags.NoPrefix);
+            return new Size(t.Width + 26, Math.Max(20, t.Height + 4));
+        }
+
+        protected override void OnTextChanged(EventArgs e) { base.OnTextChanged(e); if (AutoSize) Size = GetPreferredSize(Size.Empty); Invalidate(); }
+        protected override void OnCheckedChanged(EventArgs e) { base.OnCheckedChanged(e); Invalidate(); }
+        protected override void OnEnabledChanged(EventArgs e) { base.OnEnabledChanged(e); Invalidate(); }
+        protected override void OnGotFocus(EventArgs e) { base.OnGotFocus(e); Invalidate(); }
+        protected override void OnLostFocus(EventArgs e) { base.OnLostFocus(e); Invalidate(); }
+
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            var g = e.Graphics;
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            g.Clear(BackgroundOf(Parent));
+            int s = 15, y = (Height - s) / 2;
+            var box = new Rectangle(1, y, s, s);
+            var accent = Enabled ? Theme.Accent : Theme.Mix(Theme.Accent, Theme.Bg, 0.5);
+            using (var path = Theme.Rounded(box, 4))
+            {
+                using (var b = new SolidBrush(Checked ? accent : (_hover ? Theme.Hover : Theme.Surface2))) g.FillPath(b, path);
+                using (var p = new Pen(Checked ? accent : (_hover || Focused ? Theme.Accent : Theme.Line))) g.DrawPath(p, path);
+            }
+            if (Checked)
+            {
+                using (var p = new Pen(Theme.OnAccent, 2f) { StartCap = LineCap.Round, EndCap = LineCap.Round })
+                    g.DrawLines(p, new[] { new Point(box.X + 4, box.Y + 8), new Point(box.X + 7, box.Y + 11), new Point(box.X + 12, box.Y + 4) });
+            }
+            var color = Enabled ? ForeColor : Theme.Mix(ForeColor, Theme.Bg, 0.5);
+            TextRenderer.DrawText(g, Text, Font, new Rectangle(box.Right + 7, 0, Width - box.Right - 7, Height), color,
+                TextFormatFlags.VerticalCenter | TextFormatFlags.Left | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
+        }
+
+        /// <summary>Premier fond opaque en remontant les parents (les rangées sont transparentes).</summary>
+        static Color BackgroundOf(Control c)
+        {
+            for (; c != null; c = c.Parent)
+                if (c.BackColor.A == 255) return c.BackColor;
+            return Theme.Bg;
+        }
+    }
+
     public static class Ui
     {
         public static Label Label(string text, Font font = null, Color? color = null, bool wrap = false)
@@ -459,7 +518,7 @@ namespace Rsolve.UI
 
         public static CheckBox Check(string text, bool on = false)
         {
-            return new CheckBox
+            return new DarkCheck
             {
                 Text = text,
                 Checked = on,
@@ -470,6 +529,39 @@ namespace Rsolve.UI
                 FlatStyle = FlatStyle.Flat,
                 Margin = new Padding(0, 2, 12, 2),
             };
+        }
+
+        /// <summary>Menu du clic droit aux couleurs du thème (le fond vient de DarkWindows.EnableForApp).</summary>
+        public static ContextMenuStrip Menu()
+        {
+            return new ContextMenuStrip
+            {
+                BackColor = Theme.Surface,
+                ForeColor = Theme.Text,
+                Font = Theme.Body,
+                ShowImageMargin = false,
+                RenderMode = ToolStripRenderMode.ManagerRenderMode,
+            };
+        }
+
+        /// <summary>Infobulles sombres (celles de Windows restent jaunes ou blanches quoi qu'on fasse sans les dessiner soi-même).</summary>
+        public static ToolTip Tips()
+        {
+            var t = new ToolTip { AutoPopDelay = 20000, InitialDelay = 300, OwnerDraw = true };
+            t.Popup += (s, e) =>
+            {
+                var text = t.GetToolTip(e.AssociatedControl) ?? "";
+                var size = TextRenderer.MeasureText(text, Theme.Small, new Size(420, 0), TextFormatFlags.WordBreak);
+                e.ToolTipSize = new Size(Math.Min(440, size.Width + 20), size.Height + 14);
+            };
+            t.Draw += (s, e) =>
+            {
+                using (var b = new SolidBrush(Theme.Surface2)) e.Graphics.FillRectangle(b, e.Bounds);
+                using (var p = new Pen(Theme.Line)) e.Graphics.DrawRectangle(p, new Rectangle(e.Bounds.X, e.Bounds.Y, e.Bounds.Width - 1, e.Bounds.Height - 1));
+                var r = new Rectangle(e.Bounds.X + 10, e.Bounds.Y + 7, e.Bounds.Width - 20, e.Bounds.Height - 14);
+                TextRenderer.DrawText(e.Graphics, e.ToolTipText, Theme.Small, r, Theme.Text, TextFormatFlags.WordBreak | TextFormatFlags.Left);
+            };
+            return t;
         }
 
         public static Color LevelColor(Rsolve.Disks.HealthLevel l)

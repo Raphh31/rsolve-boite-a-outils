@@ -196,14 +196,14 @@ namespace Rsolve.Modules
         async Task BackupAsync()
         {
             if (_busy) return;
-            if (Root == null) { MessageBox.Show(FindForm(), "Aucun Windows trouvé.", "Rsolve"); return; }
+            if (Root == null) { DarkMessageBox.Show(FindForm(), "Aucun Windows trouvé.", "Rsolve"); return; }
             var dest = _dest.Text.Trim();
-            if (dest.Length < 2 || !Directory.Exists(Path.GetPathRoot(dest))) { MessageBox.Show(FindForm(), "Choisis un dossier de destination valide.", "Rsolve"); return; }
+            if (dest.Length < 2 || !Directory.Exists(Path.GetPathRoot(dest))) { DarkMessageBox.Show(FindForm(), "Choisis un dossier de destination valide.", "Rsolve"); return; }
             if (string.Equals(Path.GetPathRoot(dest), Root, StringComparison.OrdinalIgnoreCase)
                 && !Dialogs.Confirm(FindForm(), "La destination est sur le même disque que les données. Si tu réinstalles Windows en formatant ce disque, la sauvegarde sera perdue. Continuer ?", true))
                 return;
             var profiles = SelectedProfiles();
-            if (profiles.Count == 0) { MessageBox.Show(FindForm(), "Coche au moins un utilisateur.", "Rsolve"); return; }
+            if (profiles.Count == 0) { DarkMessageBox.Show(FindForm(), "Coche au moins un utilisateur.", "Rsolve"); return; }
 
             var job = new BackupJob
             {
@@ -237,13 +237,13 @@ namespace Rsolve.Modules
             if (_busy) return;
             var from = _restoreFrom.Text.Trim();
             var user = _restoreTo.SelectedItem as string;
-            if (!Directory.Exists(from) || user == null) { MessageBox.Show(FindForm(), "Choisis le dossier d'un utilisateur dans la sauvegarde et le compte de destination.", "Rsolve"); return; }
+            if (!Directory.Exists(from) || user == null) { DarkMessageBox.Show(FindForm(), "Choisis le dossier d'un utilisateur dans la sauvegarde et le compte de destination.", "Rsolve"); return; }
             // Accepte le dossier racine de la sauvegarde s'il ne contient qu'un utilisateur
             if (!Folders.Any(f => Directory.Exists(Path.Combine(from, f.Name))))
             {
                 var subs = Directory.GetDirectories(from).Where(d => Folders.Any(f => Directory.Exists(Path.Combine(d, f.Name)))).ToList();
                 if (subs.Count == 1) from = subs[0];
-                else { MessageBox.Show(FindForm(), "Choisis le dossier d'un utilisateur (celui qui contient Bureau, Documents…).", "Rsolve"); return; }
+                else { DarkMessageBox.Show(FindForm(), "Choisis le dossier d'un utilisateur (celui qui contient Bureau, Documents…).", "Rsolve"); return; }
             }
             var profile = Path.Combine(Root, "Users", user);
             if (!Dialogs.Confirm(FindForm(), "Remettre les fichiers de " + from + " dans le compte " + user + " ?\nLes fichiers existants du même nom seront remplacés par ceux de la sauvegarde s'ils sont plus anciens.")) return;

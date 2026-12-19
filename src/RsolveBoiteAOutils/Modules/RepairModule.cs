@@ -80,8 +80,8 @@ namespace Rsolve.Modules
         /// <summary>Une réparation à la fois, avec sa sortie dans le journal et une ligne dans le rapport de séance.</summary>
         async Task Guarded(string title, Func<Task> action, string confirm = null)
         {
-            if (_busy) { MessageBox.Show(FindForm(), "Une réparation est déjà en cours.", "Rsolve"); return; }
-            if (confirm != null && MessageBox.Show(FindForm(), confirm, "Rsolve", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
+            if (_busy) { DarkMessageBox.Show(FindForm(), "Une réparation est déjà en cours.", "Rsolve"); return; }
+            if (confirm != null && DarkMessageBox.Show(FindForm(), confirm, "Rsolve", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
             _busy = true;
             _console.Clear();
             _state.Text = title + " en cours…";
@@ -241,7 +241,7 @@ namespace Rsolve.Modules
             if (!r.Ok && r.Message.IndexOf("désactivée", StringComparison.OrdinalIgnoreCase) >= 0)
             {
                 Write(r.Message + ".");
-                if (MessageBox.Show(FindForm(), "La protection du système (points de restauration) est désactivée sur " + SysDrive + ".\n\nL'activer maintenant ? Windows réserve alors un peu de place sur le disque pour les points de restauration.",
+                if (DarkMessageBox.Show(FindForm(), "La protection du système (points de restauration) est désactivée sur " + SysDrive + ".\n\nL'activer maintenant ? Windows réserve alors un peu de place sur le disque pour les points de restauration.",
                         "Rsolve", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes)
                 { Done(1, "", "Annulé"); return; }
                 var en = await Task.Run(() => RsolvePilotes.Services.BackupService.EnableSystemProtection());
@@ -345,7 +345,7 @@ namespace Rsolve.Modules
             var win = FindOfflineWindows();
             if (win == null) { Write("Aucune installation de Windows trouvée (ou choix annulé)."); Done(1); return; }
             Write("Windows trouvé : " + win);
-            if (MessageBox.Show(FindForm(), "Recréer les fichiers de démarrage pour " + win + " ?", "Rsolve", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes)
+            if (DarkMessageBox.Show(FindForm(), "Recréer les fichiers de démarrage pour " + win + " ?", "Rsolve", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes)
             { Done(1, "", "Annulé"); return; }
             var code = await Runner.RunAsync(Runner.Sys("bcdboot.exe"), "\"" + win + "\" /f ALL", Write);
             Done(code, "Démarrage réparé. Retire la clé et redémarre.");

@@ -18,6 +18,8 @@ namespace Rsolve
             // Dans WinPE, les styles visuels font planter certaines applis WinForms : on les garde pour Windows
             if (!Env.IsWinPE) Application.EnableVisualStyles();
             Application.SetCompatibleTextRenderingDefault(false);
+            // Barre de titre, barres de défilement et menus en sombre, comme le reste de l'appli
+            DarkWindows.EnableForApp();
             Application.ThreadException += (s, e) => Report(e.Exception);
             AppDomain.CurrentDomain.UnhandledException += (s, e) => Report(e.ExceptionObject as Exception);
             Application.Run(new MainForm());

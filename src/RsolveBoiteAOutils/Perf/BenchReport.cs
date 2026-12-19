@@ -130,13 +130,7 @@ namespace Rsolve.Perf
 
         public static string Write(BenchResult r, string pcLine)
         {
-            string logo = "";
-            try
-            {
-                using (var s = Assembly.GetExecutingAssembly().GetManifestResourceStream("Rsolve.logo-clair.png"))
-                    if (s != null) { var ms = new MemoryStream(); s.CopyTo(ms); logo = "data:image/png;base64," + Convert.ToBase64String(ms.ToArray()); }
-            }
-            catch { }
+            var logo = ReportStyle.LogoTags();
 
             var sb = new StringBuilder();
             sb.Append(@"<!DOCTYPE html><html lang=""fr""><head><meta charset=""utf-8""><title>Benchmark ").Append(E(r.Game)).Append(@"</title><style>
@@ -151,12 +145,12 @@ table{width:100%;border-collapse:collapse;font-size:13.5px}td,th{padding:7px 10p
 ul.v{list-style:none;padding:0;margin:0}ul.v li{padding:7px 0;border-bottom:1px solid #F0F4F7;font-size:14px}
 svg{width:100%;height:auto;background:#FAFCFD;border-radius:10px}.note{font-size:12px;color:#8CA3BA;margin-top:6px}
 footer{margin-top:36px;color:#8CA3BA;font-size:12px;text-align:center}@media print{body{padding:0}}
-</style></head><body><div class=""wrap"">");
+").Append(ReportStyle.DarkScreenCss).Append(@"</style></head><body><div class=""wrap"">");
 
             sb.Append("<header><div><h1>Benchmark : ").Append(E(string.IsNullOrEmpty(r.Game) ? "jeu" : r.Game)).Append("</h1><div class=\"sub\">")
               .Append(r.Date.ToString("dd/MM/yyyy à HH:mm", Fr)).Append(" · ").Append(N(r.DurationSec)).Append(" s · ").Append(N(r.Frames)).Append(" images")
               .Append(string.IsNullOrEmpty(r.Api) ? "" : " · " + E(r.Api)).Append("</div></div>");
-            if (logo.Length > 0) sb.Append("<img src=\"").Append(logo).Append("\" alt=\"Rsolve\">");
+            if (logo.Length > 0) sb.Append(logo);
             sb.Append("</header><div class=\"sub\">").Append(E(pcLine)).Append("</div>");
 
             sb.Append("<h2>Résultats</h2><div class=\"kpis\">");

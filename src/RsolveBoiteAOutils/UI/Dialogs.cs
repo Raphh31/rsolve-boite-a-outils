@@ -38,6 +38,7 @@ namespace Rsolve.UI
             cancel.DialogResult = DialogResult.Cancel;
             var b = body;
             f.Load += (s, e) => { b.PerformLayout(); f.ClientSize = new Size(f.ClientSize.Width, b.Height + buttons.Height); };
+            DarkWindows.Apply(f);
             return f;
         }
 
@@ -80,7 +81,7 @@ namespace Rsolve.UI
             var s = Text(owner, title, message + "\n(entre " + min + " et " + max + ")", value.ToString());
             if (s == null) return null;
             if (long.TryParse(s.Replace(" ", ""), out var v) && v >= min && v <= max) return v;
-            MessageBox.Show(owner, "Valeur invalide.", title, MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            DarkMessageBox.Show(owner, "Valeur invalide.", title, MessageBoxButtons.OK, MessageBoxIcon.Warning);
             return null;
         }
 
@@ -99,7 +100,7 @@ namespace Rsolve.UI
         }
 
         public static bool Confirm(IWin32Window owner, string message, bool danger = false)
-            => MessageBox.Show(owner, message, "Rsolve", MessageBoxButtons.YesNo, danger ? MessageBoxIcon.Warning : MessageBoxIcon.Question) == DialogResult.Yes;
+            => DarkMessageBox.Show(owner, message, "Rsolve", MessageBoxButtons.YesNo, danger ? MessageBoxIcon.Warning : MessageBoxIcon.Question) == DialogResult.Yes;
 
         /// <summary>Confirmation forte : il faut retaper un mot exact (ex. le numéro du disque).</summary>
         public static bool ConfirmTyped(IWin32Window owner, string message, string expected)

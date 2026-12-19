@@ -19,6 +19,7 @@
     <Compile Include="..\..\src\RsolveBoiteAOutils\Core\Fmt.cs" Link="Src\Fmt.cs" />
     <Compile Include="..\..\src\RsolveBoiteAOutils\Core\Env.cs" Link="Src\Env.cs" />
     <Compile Include="..\..\src\RsolveBoiteAOutils\Core\SafetyRules.cs" Link="Src\SafetyRules.cs" />
+    <Compile Include="..\..\src\RsolveBoiteAOutils\Core\ReportStyle.cs" Link="Src\ReportStyle.cs" />
     <Compile Include="..\..\src\RsolveBoiteAOutils\Core\ClientRules.cs" Link="Src\ClientRules.cs" />
     <Compile Include="..\..\src\RsolveBoiteAOutils\Core\Check.cs" Link="Src\Check.cs" />
     <Compile Include="..\..\src\RsolveBoiteAOutils\Pilotes\DeviceRules.cs" Link="Src\DeviceRules.cs" />
