@@ -9,10 +9,22 @@ namespace Rsolve
     static class Program
     {
         [STAThread]
-        static void Main()
+        static int Main(string[] args)
         {
             // En premier : les DLL intégrées (capteurs) doivent pouvoir être trouvées avant tout le reste
             EmbeddedLibs.Register();
+            // Auto-test sans fenêtre (GitHub, PC de test) : lectures seulement, résultat dans un fichier
+            var auto = Array.FindIndex(args ?? new string[0], a => string.Equals(a, "--autotest", StringComparison.OrdinalIgnoreCase));
+            if (auto >= 0)
+            {
+                if (!Env.IsWinPE) Application.EnableVisualStyles();
+                Application.SetCompatibleTextRenderingDefault(false);
+                var file = auto + 1 < args.Length ? args[auto + 1] : Path.Combine(Env.DataDir("Config"), "autotest.txt");
+                var failed = SelfTest.Run(file);
+                // Des lectures peuvent encore tourner (délai dépassé) : on ne les attend pas
+                Environment.Exit(failed);
+                return failed;
+            }
             // Après une mise à jour : supprime l'ancienne version renommée
             if (!Env.IsWinPE) RsolvePilotes.Services.UpdateService.CleanupAfterUpdate();
             // Dans WinPE, les styles visuels font planter certaines applis WinForms : on les garde pour Windows
@@ -23,6 +35,7 @@ namespace Rsolve
             Application.ThreadException += (s, e) => Report(e.Exception);
             AppDomain.CurrentDomain.UnhandledException += (s, e) => Report(e.ExceptionObject as Exception);
             Application.Run(new MainForm());
+            return 0;
         }
 
         static void Report(Exception ex)
