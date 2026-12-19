@@ -427,8 +427,13 @@ namespace Rsolve.Modules
 
         public static Check Battery()
         {
-            var bat = Wmi.Query("SELECT DesignedCapacity FROM BatteryStaticData", @"root\wmi").FirstOrDefault();
-            var full = Wmi.Query("SELECT FullChargedCapacity FROM BatteryFullChargedCapacity", @"root\wmi").FirstOrDefault();
+            System.Management.ManagementBaseObject bat, full;
+            try
+            {
+                bat = Wmi.Query("SELECT DesignedCapacity FROM BatteryStaticData", @"root\wmi").FirstOrDefault();
+                full = Wmi.Query("SELECT FullChargedCapacity FROM BatteryFullChargedCapacity", @"root\wmi").FirstOrDefault();
+            }
+            catch (System.Management.ManagementException) { return null; }   // PC fixe : ces classes n'existent pas sans batterie
             if (bat == null || full == null) return null;
             var design = Wmi.Long(bat, "DesignedCapacity") ?? 0;
             var now = Wmi.Long(full, "FullChargedCapacity") ?? 0;

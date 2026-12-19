@@ -107,6 +107,19 @@ Composants ajoutés : WMI, .NET, Scripting, PowerShell, StorageWMI, DismCmdlets,
 
 `tests/Logique` vérifie la logique pure (calculs du benchmark, lecture des CSV PresentMon, avis en clair, overlay RTSS, règles firmware, score de santé, avis du test de vitesse, règles de sécurité : éditeurs de signature, empreintes, nettoyage, partitions, dossiers à sauvegarder ; fiches clients : numéros de série, noms de dossier, historique, commandes de désinstallation ; comparaison avant / après des bilans ; périphériques : familles, codes d'erreur, lecture des .inf, paquet d'un autre modèle de PC refusé, choix de la version d'avant). Ils tournent à chaque compilation sur GitHub : si un test échoue, aucune release n'est publiée.
 
+Ces tests couvrent aussi les pilotes sûrs : quels pilotes ne sont pas cochés d'office, et quand une installation est jugée ratée.
+
+**Auto-test de l'exe sous Windows** : `RsolveBoiteAOutils.exe --autotest resultat.txt`. L'exe fait toutes ses lectures, sans rien modifier sur le PC :
+- chaque point du Bilan, séparément (les erreurs ne sont plus cachées) ;
+- disques et partitions ;
+- pilotes installés et manquants ;
+- diagnostic de chaque famille de périphériques, sorties son ;
+- fiche du PC, sauvegarde, démarrage, rapport d'intervention ;
+- construction de chaque écran ;
+- analyse des pilotes en ligne.
+
+Le résultat est écrit dans `resultat.txt`. GitHub le lance sur une machine Windows à chaque modification, et aucune release n'est publiée s'il échoue. Tu peux aussi le lancer sur un vrai PC (portable avec batterie, son, Wi-Fi) et m'envoyer le fichier : c'est le meilleur moyen de repérer ce qui coince sur un matériel précis.
+
 Les branches autres que `main` sont aussi vérifiées (tests + compilation Windows, workflow « Vérification ») sans publier de release ; l'exe compilé est téléchargeable 7 jours dans l'onglet Actions pour l'essayer avant de fusionner.
 
 Charte graphique : `brand/DA-Rsolve.md`. Licences des composants tiers : `THIRD-PARTY-NOTICES.md`.

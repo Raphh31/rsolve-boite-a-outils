@@ -24,6 +24,17 @@ jobs:
       - name: Compiler
         run: dotnet build src/RsolveBoiteAOutils/RsolveBoiteAOutils.csproj -c Release -nologo -p:Version=1.0.${{ github.run_number }}
 
+      # Pas de release si l'exe ne passe pas son auto-test sous Windows (lectures seulement, voir SelfTest.cs)
+      - name: Auto-test de l'exe sous Windows
+        timeout-minutes: 20
+        shell: pwsh
+        run: |
+          $exe = Resolve-Path "src/RsolveBoiteAOutils/bin/Release/net48/RsolveBoiteAOutils.exe"
+          $out = Join-Path $env:RUNNER_TEMP "autotest.txt"
+          $p = Start-Process -FilePath $exe -ArgumentList "--autotest", "`"$out`"" -Wait -PassThru
+          if (Test-Path $out) { Get-Content $out -Encoding UTF8 } else { Write-Host "Pas de résultat écrit." }
+          if ($p.ExitCode -ne 0) { Write-Error "Auto-test : code $($p.ExitCode) (nombre d'échecs)"; exit 1 }
+
       - name: Préparer les fichiers
         shell: pwsh
         run: |
