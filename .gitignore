@@ -7,3 +7,10 @@ dist/
 Sauvegardes/
 Rapports/
 Config/
+# Données créées par l'exe à côté de lui : jamais en ligne (fiches clients = données personnelles)
+Clients/
+Outils/
+Images Rsolve/
+*.log
+autotest.txt
+resultat.txt
