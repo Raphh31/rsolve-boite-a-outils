@@ -35,7 +35,7 @@ namespace Rsolve
                     try
                     {
                         f.Open(title);
-                        Pump(title == "Bilan" ? 15000 : 6000);
+                        Pump(title == "Bilan" ? 12000 : 3000);
                         n++;
                         var name = n.ToString("00") + "_" + Env.SafeFileName(title);
                         Save(f, Path.Combine(dir, name + ".png"));

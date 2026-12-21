@@ -57,6 +57,42 @@ jobs:
           if (Test-Path $out) { Get-Content $out -Encoding UTF8 } else { Write-Host "Pas de résultat écrit." }
           if ($p.ExitCode -ne 0) { Write-Error "Disques virtuels : code $($p.ExitCode) (nombre d'échecs)"; exit 1 }
 
+      # « [winpe] » dans le message du commit : fabrique vraiment l'ISO et une clé (sur un disque virtuel) avec l'ADK. Long.
+      - name: Fabrication de la clé WinPE
+        if: ${{ !cancelled() && contains(github.event.head_commit.message, '[winpe]') }}
+        timeout-minutes: 45
+        shell: pwsh
+        run: |
+          $adk = "${env:ProgramFiles(x86)}\Windows Kits\10\Assessment and Deployment Kit"
+          $paquets = @(
+            @('Microsoft.WindowsADK', 'OptionId.DeploymentTools', "$adk\Deployment Tools\DandISetEnv.bat", 'https://go.microsoft.com/fwlink/?linkid=2289980'),
+            @('Microsoft.WindowsADK.WinPEAddon', 'OptionId.WindowsPreinstallationEnvironment', "$adk\Windows Preinstallation Environment\amd64\WinPE_OCs", 'https://go.microsoft.com/fwlink/?linkid=2289981'))
+          foreach ($p in $paquets) {
+            if (Get-Command winget -ErrorAction SilentlyContinue) {
+              winget install --id $p[0] --exact --source winget --version 10.1.26100.2454 --override "/quiet /norestart /ceip off /features $($p[1])" --accept-package-agreements --accept-source-agreements --disable-interactivity
+              Write-Host "winget : $($p[0]) code $LASTEXITCODE, présent : $(Test-Path $p[2])"
+            }
+            if (-not (Test-Path $p[2])) {
+              $exe = Join-Path $env:RUNNER_TEMP "$($p[0]).exe"
+              Invoke-WebRequest $p[3] -OutFile $exe
+              $r = Start-Process $exe -ArgumentList "/quiet /norestart /ceip off /features $($p[1])" -Wait -PassThru
+              Write-Host "installateur : $($p[0]) code $($r.ExitCode), présent : $(Test-Path $p[2])"
+            }
+          }
+          $exe = (Resolve-Path "src/RsolveBoiteAOutils/bin/Release/net48/RsolveBoiteAOutils.exe").Path
+          $iso = Join-Path $env:RUNNER_TEMP 'essai.iso'
+          powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File winpe/Creer-cle-WinPE.ps1 -Exe $exe -Iso $iso
+          if ($LASTEXITCODE -ne 0 -or -not (Test-Path $iso)) { Write-Error "ISO : échec"; exit 1 }
+          # Clé simulée : disque virtuel de 8 Go
+          $vhd = Join-Path $env:RUNNER_TEMP 'cle.vhdx'
+          @("create vdisk file=`"$vhd`" maximum=8192 type=expandable", "select vdisk file=`"$vhd`"", 'attach vdisk', 'create partition primary', 'format quick fs=fat32 label=VIDE size=1', 'assign letter=K') | Where-Object { $_ -notlike 'format*' } | Set-Content "$env:RUNNER_TEMP\k.txt" -Encoding ascii
+          diskpart /s "$env:RUNNER_TEMP\k.txt" | Out-Null
+          Start-Sleep 3
+          powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File winpe/Creer-cle-WinPE.ps1 -Exe $exe -Cle K -Oui -DisqueVirtuel
+          if ($LASTEXITCODE -ne 0) { Write-Error "Clé : échec"; exit 1 }
+          Get-Volume | Where-Object FileSystemLabel -in 'WINPE', 'RSOLVE' | Format-Table DriveLetter, FileSystemLabel, FileSystem, Size | Out-String | Write-Host
+          Get-Volume | Where-Object FileSystemLabel -in 'WINPE', 'RSOLVE' | ForEach-Object { Get-ChildItem "$($_.DriveLetter):\" -Recurse -Depth 2 -ErrorAction SilentlyContinue | Select-Object -First 25 FullName, Length | Format-Table -AutoSize | Out-String -Width 160 | Write-Host }
+
       # Images de chaque écran, pour relire l'interface sans PC sous la main.
       # « [captures] » dans le message du commit : elles sont aussi écrites dans le journal (zip en Base64).
       - name: Captures des écrans

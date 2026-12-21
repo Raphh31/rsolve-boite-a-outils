@@ -133,6 +133,52 @@ namespace Rsolve
                     return "C: passe de " + Fmt.Size(main.Size) + " à " + Fmt.Size(c.Size) + ", récupération recréée (" + Fmt.Size(r.Size) + ")";
                 });
 
+                test("Sauvegarde : dossier déplacé, fichier ouvert, contrôle", async () =>
+                {
+                    // Un « Windows » factice : Users\\Client avec ses Documents déplacés dans \\Mes docs (lus dans son registre)
+                    var d = await Create("client", 1200);
+                    var letter = BootRepair.FreeLetter();
+                    await Dp(d, "convert gpt noerr", "create partition primary", "format quick fs=ntfs label=Client", "assign letter=" + letter);
+                    var root = letter + ":\\";
+                    var profile = root + @"Users\Client";
+                    var bureau = Fill(profile + @"\Desktop\", 20, 4);
+                    var docs = Fill(root + @"Mes docs\", 30, 5);
+                    const string Hive = @"Software\RsolveEssai";
+                    using (var k = Microsoft.Win32.Registry.CurrentUser.CreateSubKey(Hive + @"\Software\Microsoft\Windows\CurrentVersion\Explorer\User Shell Folders"))
+                    {
+                        k.SetValue("Personal", root + "Mes docs", Microsoft.Win32.RegistryValueKind.ExpandString);
+                        k.SetValue("Desktop", @"%USERPROFILE%\Desktop", Microsoft.Win32.RegistryValueKind.ExpandString);
+                    }
+                    Runner.Capture(Runner.Sys("reg.exe"), "save \"HKCU\\" + Hive + "\" \"" + profile + "\\NTUSER.DAT\" /y");
+                    Microsoft.Win32.Registry.CurrentUser.DeleteSubKeyTree(Hive, false);
+                    var known = KnownFolders.Of(root, "Client");
+                    if (!known.TryGetValue("Documents", out var where) || !where.EndsWith("Mes docs")) throw new Exception("dossier déplacé pas trouvé : " + string.Join(", ", known.Select(x => x.Key + "=" + x.Value)));
+
+                    var dest = Path.Combine(_dir, "sauvegarde");
+                    Directory.CreateDirectory(dest);
+                    var log = new List<string>();
+                    var job = new Modules.BackupJob { Root = root, Profiles = { "Client" }, RelPaths = { "Desktop", "Documents" }, Browsers = false, Mail = false, Apps = false, Dest = dest };
+                    // Fichier tenu ouvert par « un logiciel » : seule la photo instantanée permet de le copier
+                    var open = root + @"Mes docs\ouvert.txt";
+                    File.WriteAllText(open, "contenu ouvert");
+                    bool ok;
+                    using (new FileStream(open, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+                        ok = await job.RunAsync(s => { lock (log) log.Add(s); });
+                    if (!ok) throw new Exception(string.Join(" | ", log));
+                    if (job.Missing.Count > 0) throw new Exception("manquants : " + string.Join(", ", job.Missing) + " | " + string.Join(" | ", log));
+                    Same(bureau, job.Target + @"\Client\Bureau\");
+                    Same(docs, job.Target + @"\Client\Documents\");
+                    if (File.ReadAllText(job.Target + @"\Client\Documents\ouvert.txt") != "contenu ouvert") throw new Exception("fichier ouvert pas copié");
+
+                    // Destination trop petite : refusée avant de commencer
+                    var tiny = await Create("petite-cle", 60);
+                    var l2 = BootRepair.FreeLetter();
+                    await Dp(tiny, "create partition primary", "format quick fs=fat32 label=CLE", "assign letter=" + l2);
+                    var refused = new Modules.BackupJob { Root = root, Profiles = { "Client" }, RelPaths = { "Desktop", "Documents" }, Browsers = false, Mail = false, Apps = false, Dest = l2 + ":\\" }.Prepare(null);
+                    if (refused == null) throw new Exception("aurait dû refuser une clé trop petite");
+                    return bureau.Count + docs.Count + 1 + " fichiers copiés et contrôlés, dont un ouvert · refus : " + refused;
+                });
+
                 test("Clonage d'un disque MBR de données (nouveaux identifiants)", async () =>
                 {
                     var a = await Create("mbr", 700);
@@ -188,6 +234,12 @@ namespace Rsolve
 
         static async Task Dp(int disk, params string[] lines)
         {
+            // Un disque qui revient en ligne met un instant à retrouver ses volumes
+            if (Layout(disk).IsOffline)
+            {
+                await PartitionService.Diskpart("select disk " + disk, "online disk noerr", "attributes disk clear readonly noerr");
+                await Task.Delay(4000);
+            }
             var r = await PartitionService.Diskpart(new[] { "select disk " + disk, "online disk noerr", "attributes disk clear readonly noerr" }.Concat(lines).ToArray());
             if (r.code != 0) throw new Exception("diskpart : " + r.output.Trim());
         }

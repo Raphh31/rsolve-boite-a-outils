@@ -11,6 +11,10 @@
     .\Creer-cle-WinPE.ps1 -Cle E                   -> écrit directement sur la clé E: (elle sera FORMATÉE)
     .\Creer-cle-WinPE.ps1 -Pilotes D:\Pilotes      -> ajoute des pilotes (stockage NVMe/RAID/Intel VMD, réseau…)
     .\Creer-cle-WinPE.ps1 -Exe D:\RsolveBoiteAOutils.exe  -> utilise cet exe au lieu de le télécharger
+  La Boîte à outils (module Clé WinPE) lance ce script toute seule : pas besoin de le faire à la main.
+
+  Sur une clé de 8 Go ou plus, deux partitions sont créées : une petite pour démarrer (FAT32, obligatoire pour l'UEFI)
+  et le reste pour toi (exFAT) : fiches clients, rapports, sauvegardes, images de plus de 4 Go.
 
   Le script : copie WinPE, ajoute les composants utiles (WMI, .NET, PowerShell, stockage, BitLocker),
   passe tout en français (langue, clavier AZERTY, fuseau horaire), ajoute la Boîte à outils qui se lance
@@ -22,7 +26,11 @@ param(
     [string]$Pilotes,
     [string]$Exe,
     [string]$Dossier = "C:\RsolveWinPE",
-    [string]$Iso = "$env:USERPROFILE\Desktop\Rsolve-WinPE.iso"
+    [string]$Iso = "$env:USERPROFILE\Desktop\Rsolve-WinPE.iso",
+    # Confirmation déjà donnée (par la Boîte à outils) : ne pas redemander
+    [switch]$Oui,
+    # Réservé aux tests automatiques : accepte un disque virtuel à la place d'une clé
+    [switch]$DisqueVirtuel
 )
 
 $ErrorActionPreference = 'Stop'
@@ -30,6 +38,27 @@ $ErrorActionPreference = 'Stop'
 function Info($t)  { Write-Host "==> $t" -ForegroundColor Cyan }
 function Ok($t)    { Write-Host "    $t" -ForegroundColor Green }
 function Stop-Avec($t) { Write-Host "ERREUR : $t" -ForegroundColor Red; exit 1 }
+
+# Lance dism et vérifie son résultat : une étape ratée en silence donnerait une clé qui ne marche pas, découverte chez le client
+function Dism-Ok([string]$quoi, [string[]]$arguments, [switch]$Facultatif) {
+    # PowerShell 5.1 transforme la moindre ligne d'erreur d'un outil en exception : on regarde le code de sortie à la place
+    $ErrorActionPreference = 'Continue'
+    $sortie = & dism.exe @arguments 2>&1
+    if ($LASTEXITCODE -eq 0 -or $LASTEXITCODE -eq 3010) { return }
+    $detail = ($sortie | Where-Object { "$_".Trim() } | Select-Object -Last 4) -join ' '
+    if ($Facultatif) { Write-Host "    (ignoré : $quoi, code $LASTEXITCODE)" -ForegroundColor DarkYellow; return }
+    throw "$quoi (dism, code $LASTEXITCODE) : $detail"
+}
+
+function Lancer-Cmd([string]$quoi, [string]$ligne) {
+    # Des guillemets autour de toute la ligne : cmd /c retire les premiers et les derniers
+    $ErrorActionPreference = 'Continue'
+    $sortie = cmd.exe /s /c "`"$ligne`"" 2>&1
+    if ($LASTEXITCODE -ne 0) {
+        $detail = ($sortie | Where-Object { "$_".Trim() } | Select-Object -Last 4) -join ' '
+        throw "$quoi (code $LASTEXITCODE) : $detail"
+    }
+}
 
 # --- Droits administrateur ---
 $id = [Security.Principal.WindowsIdentity]::GetCurrent()
@@ -96,13 +125,16 @@ if (Test-Path $Dossier) {
     else { Stop-Avec "le dossier $Dossier existe déjà et n'a pas été créé par ce script : choisis-en un autre avec -Dossier." }
 }
 Info "Copie des fichiers WinPE (copype)"
-cmd /c "call `"$env1`" >nul && copype amd64 `"$Dossier`"" | Out-Null
-if (-not (Test-Path "$Dossier\media\sources\boot.wim")) { Stop-Avec "copype a échoué." }
+try { Lancer-Cmd "copype a échoué" "call `"$env1`" >nul && copype amd64 `"$Dossier`"" } catch { Stop-Avec $_.Exception.Message }
+if (-not (Test-Path "$Dossier\media\sources\boot.wim")) { Stop-Avec "copype n'a pas créé boot.wim." }
 Set-Content -LiteralPath $temoin -Value "Dossier de travail de Creer-cle-WinPE.ps1 (Rsolve). Peut être supprimé." -Encoding UTF8
 
 $mount = "$Dossier\mount"
+$monte = $false
+try {
 Info "Montage de l'image"
-& dism /Mount-Image /ImageFile:"$Dossier\media\sources\boot.wim" /Index:1 /MountDir:"$mount" | Out-Null
+Dism-Ok "montage de l'image" @('/Mount-Image', "/ImageFile:$Dossier\media\sources\boot.wim", '/Index:1', "/MountDir:$mount")
+$monte = $true
 
 # --- Composants (l'ordre compte : WMI avant NetFx, NetFx avant PowerShell…) ---
 $composants = @(
@@ -111,31 +143,31 @@ $composants = @(
 )
 Info "Ajout du français"
 $lp = Join-Path $ocs "fr-fr\lp.cab"
-if (Test-Path $lp) { & dism /Image:"$mount" /Add-Package /PackagePath:"$lp" | Out-Null; Ok "Langue française" }
+if (Test-Path $lp) { Dism-Ok "langue française" @("/Image:$mount", '/Add-Package', "/PackagePath:$lp"); Ok "Langue française" }
 foreach ($c in $composants) {
     $cab = Join-Path $ocs "$c.cab"
     if (-not (Test-Path $cab)) { Write-Host "    (absent : $c)" -ForegroundColor DarkYellow; continue }
     Info "Composant $c"
-    & dism /Image:"$mount" /Add-Package /PackagePath:"$cab" | Out-Null
+    Dism-Ok "composant $c" @("/Image:$mount", '/Add-Package', "/PackagePath:$cab")
     foreach ($lang in 'fr-fr', 'en-us') {
         $lcab = Join-Path $ocs "$lang\$($c)_$lang.cab"
-        if (Test-Path $lcab) { & dism /Image:"$mount" /Add-Package /PackagePath:"$lcab" | Out-Null; break }
+        if (Test-Path $lcab) { Dism-Ok "langue de $c" @("/Image:$mount", '/Add-Package', "/PackagePath:$lcab") -Facultatif; break }
     }
 }
 
 # Espace de travail en mémoire : 32 Mo par défaut, trop peu pour DISM (capture / restauration d'image)
 Info "Espace de travail WinPE : 512 Mo"
-& dism /Image:"$mount" /Set-ScratchSpace:512 | Out-Null
+Dism-Ok "espace de travail" @("/Image:$mount", '/Set-ScratchSpace:512')
 
 Info "Langue, clavier AZERTY et fuseau horaire"
-& dism /Image:"$mount" /Set-AllIntl:fr-FR | Out-Null
-& dism /Image:"$mount" /Set-InputLocale:040c:0000040c | Out-Null
-& dism /Image:"$mount" /Set-TimeZone:"Romance Standard Time" | Out-Null
+Dism-Ok "langue" @("/Image:$mount", '/Set-AllIntl:fr-FR') -Facultatif
+Dism-Ok "clavier" @("/Image:$mount", '/Set-InputLocale:040c:0000040c') -Facultatif
+Dism-Ok "fuseau horaire" @("/Image:$mount", '/Set-TimeZone:Romance Standard Time') -Facultatif
 
 if ($Pilotes) {
     if (Test-Path $Pilotes) {
         Info "Ajout des pilotes de $Pilotes"
-        & dism /Image:"$mount" /Add-Driver /Driver:"$Pilotes" /Recurse
+        Dism-Ok "certains pilotes" @("/Image:$mount", '/Add-Driver', "/Driver:$Pilotes", '/Recurse') -Facultatif
     } else { Write-Host "    Dossier de pilotes introuvable : $Pilotes" -ForegroundColor DarkYellow }
 }
 
@@ -157,7 +189,20 @@ start "" X:\Rsolve\RsolveBoiteAOutils.exe
 "@ | Set-Content -Encoding ASCII "$mount\Windows\System32\startnet.cmd"
 
 Info "Enregistrement de l'image"
-& dism /Unmount-Image /MountDir:"$mount" /Commit | Out-Null
+Dism-Ok "enregistrement de l'image" @('/Unmount-Image', "/MountDir:$mount", '/Commit')
+$monte = $false
+} catch {
+    $message = $_.Exception.Message
+    # Une image laissée montée bloquerait le prochain essai
+    if ($monte) { & dism.exe /Unmount-Image /MountDir:"$mount" /Discard 2>&1 | Out-Null }
+    Stop-Avec $message
+}
+
+# Fichiers de démarrage signés avec le certificat 2023 de Microsoft si l'ADK sait le faire : ceux de 2011 expirent en 2026
+# et des PC récents les refuseront. (Un très vieux PC jamais mis à jour peut au contraire refuser la nouvelle signature.)
+$bootex = ''
+$mk = Join-Path $adk "Windows Preinstallation Environment\MakeWinPEMedia.cmd"
+if ((Test-Path $mk) -and (Select-String -LiteralPath $mk -Pattern 'bootex' -SimpleMatch -Quiet)) { $bootex = ' /bootex'; Ok "Démarrage signé avec le certificat 2023" }
 
 if ($Cle) {
     $Cle = $Cle.TrimEnd(':', '\')
@@ -167,19 +212,53 @@ if ($Cle) {
     # Sécurité : uniquement une clé ou un disque USB, jamais le disque de Windows
     $disk = Get-Partition -DriveLetter $Cle | Get-Disk
     if ($disk.IsBoot -or $disk.IsSystem) { Stop-Avec "$($Cle): est sur le disque de Windows : refusé." }
-    if ($disk.BusType -ne 'USB' -and $vol.DriveType -ne 'Removable') { Stop-Avec "$($Cle): n'est pas une clé ni un disque USB ($($disk.BusType)) : refusé par sécurité." }
+    $permis = $disk.BusType -eq 'USB' -or $vol.DriveType -eq 'Removable' -or ($DisqueVirtuel -and $disk.BusType -eq 'File Backed Virtual')
+    if (-not $permis) { Stop-Avec "$($Cle): n'est pas une clé ni un disque USB ($($disk.BusType)) : refusé par sécurité." }
+    if ($disk.Size -gt 600GB) { Stop-Avec "$($Cle): fait $([math]::Round($disk.Size/1GB)) Go : ça ressemble à un disque de sauvegarde, pas à une clé. Refusé par sécurité." }
     Write-Host "Disque : $($disk.FriendlyName), $([math]::Round($disk.Size/1GB,1)) Go" -ForegroundColor Yellow
-    Write-Host ""
-    Write-Host "La clé $($Cle): ($($vol.FileSystemLabel), $([math]::Round($vol.Size/1GB,1)) Go) va être ENTIÈREMENT EFFACÉE." -ForegroundColor Yellow
-    $ok = Read-Host "Tape OUI pour continuer"
-    if ($ok -ne 'OUI') { Stop-Avec "annulé. L'image est prête dans $Dossier" }
-    Info "Écriture sur la clé $($Cle):"
-    cmd /c "call `"$env1`" >nul && MakeWinPEMedia /UFD /F `"$Dossier`" $($Cle):"
+    if (-not $Oui) {
+        Write-Host ""
+        Write-Host "La clé $($Cle): ($($vol.FileSystemLabel), $([math]::Round($vol.Size/1GB,1)) Go) va être ENTIÈREMENT EFFACÉE, toutes ses partitions comprises." -ForegroundColor Yellow
+        $ok = Read-Host "Tape OUI pour continuer"
+        if ($ok -ne 'OUI') { Stop-Avec "annulé. L'image est prête dans $Dossier" }
+    }
+    try {
+        Info "Préparation de la clé"
+        $deux = $disk.Size -ge 7GB
+        $libre = [char[]](83..90 + 70..82) | Where-Object { -not (Test-Path "$($_):\") -and "$_" -ne $Cle } | Select-Object -First 1
+        $lignes = @("select disk $($disk.Number)", 'clean', 'convert mbr noerr')
+        if ($deux) {
+            $lignes += 'create partition primary size=3072', 'format quick fs=fat32 label=WINPE', 'active', "assign letter=$Cle",
+                       'create partition primary', 'format quick fs=exfat label=RSOLVE', "assign letter=$libre"
+        } else {
+            $lignes += 'create partition primary', 'format quick fs=fat32 label=WINPE', 'active', "assign letter=$Cle"
+        }
+        $script = Join-Path $Dossier 'cle.txt'
+        Set-Content -LiteralPath $script -Value $lignes -Encoding ASCII
+        $sortie = & diskpart.exe /s $script
+        if ($LASTEXITCODE -ne 0) { throw "préparation de la clé (diskpart, code $LASTEXITCODE) : $(($sortie | Select-Object -Last 3) -join ' ')" }
+        for ($i = 0; $i -lt 20 -and -not (Test-Path "$($Cle):\"); $i++) { Start-Sleep -Milliseconds 500 }
+
+        Info "Écriture sur la clé $($Cle):"
+        Lancer-Cmd "écriture de la clé" "call `"$env1`" >nul && MakeWinPEMedia /UFD /F `"$Dossier`" $($Cle):$bootex"
+        if (-not (Test-Path "$($Cle):\sources\boot.wim") -or -not (Test-Path "$($Cle):\EFI\Boot\bootx64.efi")) { throw "il manque des fichiers de démarrage sur la clé" }
+
+        # La Boîte à outils range fiches, rapports et réglages à côté de son exe : le même endroit sous Windows et dans WinPE
+        $donnees = if ($deux) { "$($libre):" } else { "$($Cle):" }
+        Set-Content -LiteralPath "$donnees\rsolve-cle.txt" -Encoding UTF8 -Value "Clé Rsolve. Ce fichier dit à la Boîte à outils, dans WinPE, de ranger ici les fiches clients et les rapports. Ne pas supprimer."
+        New-Item -ItemType Directory -Force -Path "$donnees\Rsolve" | Out-Null
+        Copy-Item $Exe "$donnees\Rsolve\RsolveBoiteAOutils.exe" -Force
+    } catch { Stop-Avec $_.Exception.Message }
+    if ($deux) { Ok "$($Cle): démarre le PC, $donnees garde tes fichiers et la Boîte à outils (dossier Rsolve)." }
     Ok "Clé prête. Démarre le PC dessus (touche F8, F11, F12 ou Échap selon la marque)."
 } else {
     Info "Création de l'ISO"
-    if (Test-Path $Iso) { Remove-Item $Iso -Force }
-    cmd /c "call `"$env1`" >nul && MakeWinPEMedia /ISO `"$Dossier`" `"$Iso`""
-    Ok "ISO prête : $Iso"
+    try {
+        if (Test-Path $Iso) { Remove-Item $Iso -Force }
+        Lancer-Cmd "création de l'ISO" "call `"$env1`" >nul && MakeWinPEMedia /ISO `"$Dossier`" `"$Iso`"$bootex"
+        if (-not (Test-Path $Iso)) { throw "le fichier ISO n'a pas été créé" }
+    } catch { Stop-Avec $_.Exception.Message }
+    Ok "ISO prête : $Iso ($([math]::Round((Get-Item $Iso).Length/1MB)) Mo)"
     Ok "Astuce : copie-la sur une clé Ventoy pour l'avoir à côté de tes ISO Windows."
 }
+exit 0

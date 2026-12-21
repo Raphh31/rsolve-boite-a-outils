@@ -479,13 +479,7 @@ namespace Rsolve.Modules
                 Hint = "Tout ce qu'il faut mettre de côté avant d'effacer Windows : données, pilotes, licence, liste des logiciels, imprimantes, BitLocker. Rangé dans un seul dossier sur ton disque de sauvegarde.",
                 Prepare = ctx =>
                 {
-                    string dest = null;
-                    try
-                    {
-                        using (var dlg = new FolderBrowserDialog { ShowNewFolderButton = true, Description = "Disque ou dossier où ranger la sauvegarde (pas le disque qui va être effacé)" })
-                            if (dlg.ShowDialog(ctx.Owner) == DialogResult.OK) dest = dlg.SelectedPath;
-                    }
-                    catch { dest = Dialogs.Text(ctx.Owner, "Destination", "Dossier où ranger la sauvegarde :"); }
+                    var dest = PathPicker.Folder(ctx.Owner, "Disque ou dossier où ranger la sauvegarde (pas le disque qui va être effacé)");
                     if (string.IsNullOrWhiteSpace(dest) || !Directory.Exists(dest)) return false;
                     var sys = Path.GetPathRoot(Environment.GetFolderPath(Environment.SpecialFolder.Windows));
                     if (string.Equals(Path.GetPathRoot(dest), sys, StringComparison.OrdinalIgnoreCase)
@@ -512,7 +506,9 @@ namespace Rsolve.Modules
                     if (od.Count > 0) { rel.Add(BackupJob.OneDriveRel); ctx.Log("OneDrive contient le Bureau ou les Documents (" + string.Join(", ", od) + ") : copié aussi."); }
                     var job = new BackupJob { Root = root, Profiles = profiles, RelPaths = rel, Browsers = true, Mail = true, Apps = false, Wifi = false, Others = false, Dest = ctx.Folder };
                     using (Operations.Begin("Sauvegarde des données"))
-                        if (!await job.RunAsync(ctx.Log)) return Check.Of("", HealthLevel.Bad, "Sauvegarde impossible (voir le journal).");
+                        if (!await job.RunAsync(ctx.Log)) return Check.Of("", HealthLevel.Bad, "Sauvegarde impossible ou incomplète (voir le journal). NE RIEN EFFACER.");
+                    if (job.Missing.Count > 0)
+                        return Check.Of("", HealthLevel.Bad, job.Missing.Count + " fichier(s) non copié(s), liste dans « Fichiers NON copiés.txt ».", "Les copier à la main avant d'effacer quoi que ce soit.");
                     if (job.NotCopied.Count > 0)
                         return Check.Of("", HealthLevel.Caution, "Données de " + string.Join(", ", profiles) + " copiées" + (job.Errors > 0 ? " (" + job.Errors + " avertissement(s))" : "") + ".",
                             "Demander au client pour ces dossiers hors des emplacements habituels, non copiés : " + string.Join(", ", job.NotCopied) + " (module Sauvegarde, case « Autres dossiers »).");
@@ -570,8 +566,12 @@ namespace Rsolve.Modules
                         + "- Wi-Fi : « netsh wlan add profile filename=\"fichier.xml\" ».\r\n", new UTF8Encoding(true));
                 }
                 catch { }
-                InterventionLog.Add("Avant réinstallation", results.Any(c => c.Level == HealthLevel.Bad) ? HealthLevel.Bad : HealthLevel.Good,
-                    "Données, pilotes, licence, logiciels et imprimantes mis de côté dans " + ctx.Folder + ".");
+                // On écrit seulement ce qui a vraiment été fait : une étape décochée ou ratée ne doit pas passer pour sauvegardée
+                var done = results.Where(c => c.Level == HealthLevel.Good || c.Level == HealthLevel.Caution).Select(c => c.Area.ToLowerInvariant()).Distinct().ToList();
+                var failed = results.Where(c => c.Level == HealthLevel.Bad).Select(c => c.Area.ToLowerInvariant()).Distinct().ToList();
+                InterventionLog.Add("Avant réinstallation", failed.Count > 0 ? HealthLevel.Bad : HealthLevel.Good,
+                    (done.Count > 0 ? "Mis de côté dans " + ctx.Folder + " : " + string.Join(", ", done) + "." : "Rien n'a été mis de côté.")
+                    + (failed.Count > 0 ? " À refaire : " + string.Join(", ", failed) + "." : ""));
             };
             return sc;
         }
@@ -588,6 +588,9 @@ namespace Rsolve.Modules
                     edition = k?.GetValue("EditionID") as string ?? "";
                     product = k?.GetValue("ProductName") as string ?? "";
                 }
+                // Le registre dit encore « Windows 10 » sur un Windows 11 : WMI donne le vrai nom
+                var caption = Wmi.Str(Wmi.Query("SELECT Caption FROM Win32_OperatingSystem").FirstOrDefault(), "Caption").Replace("Microsoft ", "");
+                if (caption.Length > 0) product = caption;
             }
             catch { }
             var activated = PcChecks.Activation()?.Level == HealthLevel.Good;

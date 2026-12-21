@@ -374,13 +374,7 @@ namespace Rsolve.Modules
 
         async Task MoveFolderAsync()
         {
-            string dir = null;
-            try
-            {
-                using (var dlg = new FolderBrowserDialog { ShowNewFolderButton = true, Description = "Dossier des fiches clients (idéalement sur une clé chiffrée avec BitLocker)" })
-                    if (dlg.ShowDialog(FindForm()) == DialogResult.OK) dir = dlg.SelectedPath;
-            }
-            catch { dir = Dialogs.Text(FindForm(), "Fiches clients", "Dossier des fiches clients :"); }
+            var dir = PathPicker.Folder(FindForm(), "Dossier des fiches clients (idéalement sur une clé chiffrée avec BitLocker)");
             if (string.IsNullOrWhiteSpace(dir) || !Directory.Exists(dir)) return;
             // Racine d'une clé (« F:\ ») : un dossier à soi, pour ne pas mélanger les fiches avec le reste
             if (Path.GetFullPath(dir).TrimEnd('\\').Length <= 2) dir = Path.Combine(dir, "Fiches clients Rsolve");

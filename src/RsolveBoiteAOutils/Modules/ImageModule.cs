@@ -196,16 +196,7 @@ namespace Rsolve.Modules
 
         async Task ApplyAsync()
         {
-            string wim = null;
-            try
-            {
-                using (var dlg = new OpenFileDialog { Filter = "Image Windows (*.wim;*.esd)|*.wim;*.esd", Title = "Image à restaurer" })
-                    if (dlg.ShowDialog(FindForm()) == DialogResult.OK) wim = dlg.FileName;
-            }
-            catch
-            {
-                wim = Dialogs.Text(FindForm(), "Restaurer", "Chemin du fichier .wim :", "");
-            }
+            var wim = PathPicker.File(FindForm(), "Image à restaurer", ".wim", ".esd");
             if (string.IsNullOrEmpty(wim) || !File.Exists(wim)) return;
 
             // Une image peut contenir plusieurs éditions (install.wim d'un ISO Windows) : on laisse choisir
