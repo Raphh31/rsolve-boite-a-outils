@@ -102,7 +102,7 @@ namespace Rsolve.Tests
             // Usure : un SSD à 84 % de vie restante va bien, à 25 % on prévient, à 8 % on remplace
             foreach (var (life, level) in new[] { (84, HealthLevel.Good), (45, HealthLevel.Good), (25, HealthLevel.Caution), (8, HealthLevel.Bad) })
             {
-                var ssd = new DiskInfo { IsSsd = true, HasSmart = true, LifeLeft = life };
+                var ssd = new DiskInfo { IsSsd = true, LifeLeft = life };
                 HealthEvaluator.Evaluate(ssd);
                 Check(ssd.Level == level && ssd.Health == life, "SSD à " + life + " % : " + ssd.Level + ", " + ssd.Health);
             }
