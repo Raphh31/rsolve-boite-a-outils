@@ -12,7 +12,9 @@ namespace Rsolve.Core
         public sealed class Entry
         {
             public string Label, Module, Card, Words;
-            public Entry(string label, string module, string card, string words) { Label = label; Module = module; Card = card; Words = words; }
+            /// <summary>Vrai : seulement dans WinPE ; faux : seulement sous Windows ; null : partout.</summary>
+            public bool? WinPE;
+            public Entry(string label, string module, string card, string words, bool? winpe = null) { Label = label; Module = module; Card = card; Words = words; WinPE = winpe; }
         }
 
         public static readonly List<Entry> All = new List<Entry>
@@ -41,7 +43,9 @@ namespace Rsolve.Core
             new Entry("Imprimante bloquée", "Réparations", "Imprimante bloquée", "impression spouleur file attente"),
             new Entry("Analyse antivirus (Defender)", "Réparations", "Analyse antivirus (Microsoft Defender)", "virus malware infecte"),
             new Entry("Petits soucis de Windows (heure, Store, recherche…)", "Réparations", "Petits soucis de Windows", "horloge menu demarrer explorateur barre des taches icones"),
-            new Entry("Windows ne démarre plus", "Réparations", "Réparer le démarrage de Windows", "boot bcd bcdboot uefi mbr"),
+            new Entry("Réparer le démarrage de Windows", "Réparations", "Réparer le démarrage de Windows", "boot bcd bcdboot uefi mbr ne demarre plus", true),
+            new Entry("Annuler une mise à jour qui bloque le démarrage", "Réparations", "Annuler une mise à jour qui bloque le démarrage", "boucle redemarrage update", true),
+            new Entry("Un PC ne démarre plus : clé de secours", "Clé WinPE", null, "windows boot demarrage bcd ecran noir secours", false),
             new Entry("Pilotes à mettre à jour", "Pilotes", null, "driver drivers mise a jour manquant"),
             new Entry("Revenir à un pilote précédent", "Pilotes", "Revenir à une version précédente", "driver rollback ancien"),
             new Entry("Sauvegarder les pilotes", "Pilotes", "Sauvegardes de pilotes", "driver export"),

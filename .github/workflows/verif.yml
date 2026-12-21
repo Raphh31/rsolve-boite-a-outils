@@ -49,7 +49,7 @@ jobs:
       # Images de chaque écran, pour relire l'interface sans PC sous la main.
       # « [captures] » dans le message du commit : elles sont aussi écrites dans le journal (zip en Base64).
       - name: Captures des écrans
-        if: contains(github.event.head_commit.message, '[captures]')
+        if: ${{ !cancelled() && contains(github.event.head_commit.message, '[captures]') }}
         timeout-minutes: 15
         shell: pwsh
         run: |

@@ -113,7 +113,7 @@ namespace Rsolve
                 using (var f = new MainForm())
                 {
                     var missing = new List<string>();
-                    foreach (var a in ActionIndex.All)
+                    foreach (var a in ActionIndex.All.Where(x => (x.WinPE ?? Env.IsWinPE) == Env.IsWinPE))
                     {
                         if (!f.Titles.Contains(a.Module)) { if (a.Module != "Outils WinPE" && a.Module != "Clé WinPE") missing.Add(a.Label + " → " + a.Module); continue; }
                         if (a.Card == null) continue;

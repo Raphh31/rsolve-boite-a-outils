@@ -302,7 +302,7 @@ namespace Rsolve.UI
             Ui.Empty(_found);
             if (q.Length > 0)
             {
-                var hits = ActionIndex.Find(q).Where(a => _items.Any(i => i.title == a.Module)).Take(12).ToList();
+                var hits = ActionIndex.Find(q).Where(a => (a.WinPE ?? Env.IsWinPE) == Env.IsWinPE && _items.Any(i => i.title == a.Module)).Take(12).ToList();
                 foreach (var a in hits)
                 {
                     var action = a;
