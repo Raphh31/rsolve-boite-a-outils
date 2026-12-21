@@ -221,6 +221,8 @@ namespace Rsolve.Disks
                     return true;
                 }
                 catch (OperationCanceledException) { return false; }
+                catch (AggregateException ex) when (ex.GetBaseException() is OperationCanceledException) { return false; }
+                catch (AggregateException ex) { throw new IOException(ex.GetBaseException().Message, ex.GetBaseException()); }
                 finally
                 {
                     stop.Cancel();
@@ -313,6 +315,9 @@ namespace Rsolve.Disks
                 {
                     var p = IntPtr.Add(buffer, o + so);
                     if (ReadAt(h, offset + o + so, p, Sector)) continue;
+                    // Disque débranché ou mort d'un coup : surtout ne pas remplir tout le reste du clone de zéros
+                    if (SurfaceRules.IsGone(Marshal.GetLastWin32Error()))
+                        throw new IOException("le disque source ne répond plus à " + Fmt.Size(offset + o + so) + " (débranché, dock coupé ou disque mort). Rien n'est utilisable sur le nouveau disque : rebranche et recommence.");
                     Marshal.Copy(zeros, 0, p, Sector);
                     bad += Sector;
                 }
