@@ -629,7 +629,8 @@ namespace Rsolve.UI
             container.ResumeLayout(true);
         }
 
-        public static DataGridView Grid()
+        /// <summary>Tableau du thème. empty : message affiché tant qu'il est vide (il ne prend alors qu'une ligne de haut).</summary>
+        public static DarkGrid Grid(string empty = "")
         {
             var g = new DarkGrid
             {
@@ -661,6 +662,7 @@ namespace Rsolve.UI
             g.DefaultCellStyle.SelectionBackColor = Theme.Hover;
             g.DefaultCellStyle.SelectionForeColor = Theme.Text;
             g.DefaultCellStyle.Padding = new Padding(4, 0, 4, 0);
+            if (empty.Length > 0) { g.EmptyText = empty; Fill(g); }
             return g;
         }
 

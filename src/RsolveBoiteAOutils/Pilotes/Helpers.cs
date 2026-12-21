@@ -232,6 +232,13 @@ namespace RsolvePilotes.Infra
             }
         }
 
+        /// <summary>Page web, fichier ou dossier : ouvert sans les droits administrateur de l'appli.</summary>
+        public static void OpenAsUser(string target)
+        {
+            if (!DesktopShell.Open(target, null)) Open(target);
+        }
+
+        /// <summary>Outil Windows lancé avec les droits de l'appli (administrateur).</summary>
         public static void Open(string target, string args = null)
         {
             try

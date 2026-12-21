@@ -27,6 +27,7 @@
     <Compile Include="..\..\src\RsolveBoiteAOutils\Core\ActionIndex.cs" Link="Src\ActionIndex.cs" />
     <Compile Include="..\..\src\RsolveBoiteAOutils\Core\SessionData.cs" Link="Src\SessionData.cs" />
     <Compile Include="..\..\src\RsolveBoiteAOutils\Core\Check.cs" Link="Src\Check.cs" />
+    <Compile Include="..\..\src\RsolveBoiteAOutils\Pilotes\SignatureRules.cs" Link="Src\SignatureRules.cs" />
     <Compile Include="..\..\src\RsolveBoiteAOutils\Pilotes\DeviceRules.cs" Link="Src\DeviceRules.cs" />
     <Compile Include="..\..\src\RsolveBoiteAOutils\Disks\DiskModels.cs" Link="Src\DiskModels.cs" />
     <Compile Include="..\..\src\RsolveBoiteAOutils\Disks\DiskHistory.cs" Link="Src\DiskHistory.cs" />

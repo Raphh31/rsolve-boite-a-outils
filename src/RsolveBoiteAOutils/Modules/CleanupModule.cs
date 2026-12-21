@@ -102,7 +102,7 @@ namespace Rsolve.Modules
 
         // ---------- Ce qui prend de la place ----------
 
-        readonly DarkGrid _space = (DarkGrid)Ui.Grid();
+        readonly DarkGrid _space = Ui.Grid();
         readonly Label _spaceState = Ui.Muted("Montre les plus gros dossiers et fichiers d'un disque. Rien n'est supprimé d'ici : double-clic pour entrer dans un dossier, ou l'ouvrir dans l'Explorateur.");
         System.Threading.CancellationTokenSource _spaceCts;
         SpaceScanner.Node _spaceAt, _spaceRoot;

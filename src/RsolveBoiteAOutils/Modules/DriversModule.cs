@@ -23,17 +23,17 @@ namespace Rsolve.Modules
         readonly ProgressBar _busyBar = new ProgressBar { Style = ProgressBarStyle.Marquee, Height = 4, Visible = false, MarqueeAnimationSpeed = 30 };
         readonly RButton _analyse = new RButton("Analyser", true);
         readonly RButton _install = new RButton("Installer la sélection");
-        readonly DataGridView _grid = Ui.Grid();
+        readonly DataGridView _grid = Ui.Grid("Clique sur « Analyser » pour chercher les pilotes.");
         readonly VStack _checks = new VStack { BackColor = Theme.Bg };
         readonly LogBox _log = Ui.Console();
         List<DriverUpdateItem> _updates = new List<DriverUpdateItem>();
         List<InstalledDriver> _installed = new List<InstalledDriver>();
         readonly RButton _showIgnored = new RButton("Réafficher les ignorés");
-        readonly DataGridView _installedGrid = Ui.Grid();
+        readonly DataGridView _installedGrid = Ui.Grid("Se remplit après l'analyse.");
         readonly TextBox _filter = Ui.Input();
         readonly RButton _versions = new RButton("Voir les autres versions");
-        readonly DataGridView _historyGrid = Ui.Grid();
-        readonly DataGridView _backupGrid = Ui.Grid();
+        readonly DataGridView _historyGrid = Ui.Grid("Aucune installation pour l'instant.");
+        readonly DataGridView _backupGrid = Ui.Grid("Aucune sauvegarde pour l'instant.");
         readonly Label _backupInfo = Ui.Muted("");
 
         public override string Title => "Pilotes";
@@ -239,7 +239,6 @@ namespace Rsolve.Modules
                 var i = _historyGrid.Rows.Add(h.DateText, h.Computer, h.Device, h.VersionLine, h.Result);
                 if (!h.Success) _historyGrid.Rows[i].DefaultCellStyle.ForeColor = Theme.Warning;
             }
-            if (_historyGrid.Rows.Count == 0) _historyGrid.Rows.Add("", "", "Aucune installation pour l'instant", "", "");
             Ui.Fill(_historyGrid, 12);
         }
 

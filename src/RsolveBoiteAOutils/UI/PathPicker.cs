@@ -51,7 +51,7 @@ namespace Rsolve.UI
 
         sealed class PickerForm : Form
         {
-            readonly DarkGrid _list = (DarkGrid)Ui.Grid();
+            readonly DarkGrid _list = Ui.Grid();
             readonly DarkTextBox _path = new DarkTextBox { ReadOnly = true, Dock = DockStyle.Fill };
             readonly string[] _extensions;
             string _dir;   // null : liste des disques
