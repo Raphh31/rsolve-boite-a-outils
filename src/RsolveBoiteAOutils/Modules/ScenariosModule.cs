@@ -52,7 +52,7 @@ namespace Rsolve.Modules
             public bool PicksSoftware;          // bouton « Choisir les logiciels »
             public Action<Ctx, List<Check>> Finish;
             public Card Card;
-            public RButton Go;
+            public RButton Go, Stop;
             public RButton Choice;
             public Label Summary;
             public VStack Leads;
@@ -127,7 +127,9 @@ namespace Rsolve.Modules
             }
             sc.Go = new RButton("Lancer « " + sc.Name + " »", true);
             sc.Go.Click += async (s, e) => await RunAsync(sc);
-            var row = Ui.Row(sc.Go);
+            sc.Stop = new RButton("Arrêter après cette étape") { Visible = false };
+            sc.Stop.Click += (s, e) => { _stopAsked = true; sc.Stop.Enabled = false; sc.Stop.Text = "Arrêt après l'étape en cours…"; };
+            var row = Ui.Row(sc.Go, sc.Stop);
             if (sc.PicksSoftware)
             {
                 var pick = new RButton("Choisir les logiciels");
@@ -142,6 +144,8 @@ namespace Rsolve.Modules
             card.Controls.Add(sc.Leads);
             return card;
         }
+
+        bool _stopAsked;
 
         void PickSoftware()
         {
@@ -177,6 +181,9 @@ namespace Rsolve.Modules
             if (sc.Prepare != null && !sc.Prepare(ctx)) return;
 
             _busy = true;
+            _stopAsked = false;
+            sc.Stop.Text = "Arrêter après cette étape";
+            sc.Stop.Enabled = sc.Stop.Visible = true;
             foreach (var s in _scenarios) s.Go.Enabled = false;
             _console.Clear();
             sc.Summary.Visible = false;
@@ -195,6 +202,7 @@ namespace Rsolve.Modules
                 {
                     foreach (var st in sc.Steps.Where(s => s.Box.Checked))
                     {
+                        if (_stopAsked) { st.State.Set("Pas faite", Theme.Muted, Theme.Surface2); continue; }
                         st.State.Set("En cours", Theme.Accent, Pill.SoftOf(Theme.Accent));
                         Log("— " + st.Title);
                         Check c;
@@ -215,6 +223,7 @@ namespace Rsolve.Modules
             finally
             {
                 _busy = false;
+                sc.Stop.Visible = false;
                 foreach (var s in _scenarios) s.Go.Enabled = true;
                 foreach (var st in sc.Steps) st.Box.Enabled = true;
             }
@@ -233,14 +242,24 @@ namespace Rsolve.Modules
         {
             var todo = results.Where(c => c.Level == HealthLevel.Bad || c.Level == HealthLevel.Caution)
                 .OrderByDescending(c => Check.Severity(c.Level)).ToList();
-            sc.Summary.Text = todo.Count == 0 ? "Terminé : rien à signaler" : "Terminé : " + todo.Count + " point(s) à voir";
+            sc.Summary.Text = _stopAsked ? "Arrêté avant la fin" + (todo.Count > 0 ? " : " + todo.Count + " point(s) à voir" : "") : todo.Count == 0 ? "Terminé : rien à signaler" : "Terminé : " + todo.Count + " point(s) à voir";
             sc.Summary.ForeColor = todo.Any(c => c.Level == HealthLevel.Bad) ? Theme.Danger : todo.Count > 0 ? Theme.Warning : Theme.Success;
             sc.Summary.Visible = true;
             int i = 1;
             foreach (var c in todo.Where(c => c.Advice.Length > 0))
                 sc.Leads.Controls.Add(Ui.Label(i++ + ". " + c.Area + " : " + c.Advice, Theme.Body, Theme.Text, true));
             if (ctx.Reboot)
-                sc.Leads.Controls.Add(Ui.Label("Redémarre le PC pour finir les installations.", Theme.Bold, Theme.Warning, true));
+            {
+                sc.Leads.Controls.Add(Ui.Label("Redémarre le PC pour finir les installations. Au retour, rouvre la boîte à outils : l'intervention reprend où elle en était.", Theme.Bold, Theme.Warning, true));
+                var reboot = new RButton("Redémarrer maintenant");
+                reboot.Click += (s, e) =>
+                {
+                    if (!Dialogs.Confirm(FindForm(), "Redémarrer le PC maintenant ? Enregistre d'abord ce qui est ouvert.", true)) return;
+                    Session.SaveNow();
+                    Runner.Tool(Runner.Sys("shutdown.exe"), "/r /t 3");
+                };
+                sc.Leads.Controls.Add(Ui.Row(reboot));
+            }
             if (ctx.Folder != null && Directory.Exists(ctx.Folder))
             {
                 var open = new RButton("Ouvrir le dossier");
