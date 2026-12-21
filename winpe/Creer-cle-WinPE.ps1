@@ -186,7 +186,10 @@ echo.
 echo   Rsolve WinPE : la Boite a outils se lance...
 echo   (fermer la Boite a outils ne redemarre pas : tape "wpeutil reboot" pour redemarrer)
 echo.
-start "" X:\Rsolve\RsolveBoiteAOutils.exe
+rem La version rangee sur la cle passe avant celle de l'image : elle se met a jour depuis Windows, sans refaire la cle
+set APP=X:\Rsolve\RsolveBoiteAOutils.exe
+for %%d in (C D E F G H I J K L M N O P Q R S T U V W Y Z) do if exist %%d:\rsolve-cle.txt if exist %%d:\Rsolve\RsolveBoiteAOutils.exe set APP=%%d:\Rsolve\RsolveBoiteAOutils.exe
+start "" "%APP%"
 "@ | Set-Content -Encoding ASCII "$mount\Windows\System32\startnet.cmd"
 
 Info "Enregistrement de l'image"

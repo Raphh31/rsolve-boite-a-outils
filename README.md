@@ -50,6 +50,7 @@ Depuis **ton** PC (pas chez un client), dans la boîte à outils : **Clé WinPE*
 2. **Écrire sur une clé USB** (entièrement effacée, mot à retaper) ou **Créer une ISO**, à poser sur une clé **Ventoy**.
 
 Sur une clé de 8 Go ou plus, une deuxième partition « RSOLVE » garde tes fiches clients, rapports et sauvegardes : le reste de WinPE vit en mémoire et disparaît à l'arrêt. L'appli le rappelle si elle ne trouve pas où écrire.
+La clé lance la version rangée dans son dossier `Rsolve` : ouvre-la une fois sous Windows pour la mettre à jour, pas besoin de refaire la clé.
 La case « Ajouter les pilotes de stockage et de réseau de ce PC » sert pour un PC dont le disque ou le Wi-Fi n'est pas vu dans WinPE (Intel VMD/RST, RAID).
 
 En ligne de commande : « Garder le script dans un dossier », puis en PowerShell admin `.\Creer-cle-WinPE.ps1 -Cle E`, `-Iso D:\Rsolve-WinPE.iso` ou `-Pilotes D:\Pilotes`.
