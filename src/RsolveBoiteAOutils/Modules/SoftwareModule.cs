@@ -18,12 +18,15 @@ namespace Rsolve.Modules
             public long SizeKb;
             public DateTime? Installed;
             public bool Junk;
+            public bool User;            // installé pour l'utilisateur seulement (registre qu'un programme sans droits peut écrire)
+            public string Key;           // sous-clé du registre : a-t-elle disparu après la désinstallation ?
+            public RegistryView View;
         }
 
         // Logiciels souvent préinstallés ou ajoutés en douce, rarement utiles
         static readonly string[] JunkWords =
         {
-            "mcafee", "norton", "avast", "avg ", "wildtangent", "candy crush", "booking.com", "expressvpn", "dropbox promotion",
+            "mcafee", "norton", "avast", "avg", "wildtangent", "candy crush", "booking.com", "expressvpn", "dropbox promotion",
             "wps office", "bytefence", "segurazo", "driver booster", "driverpack", "pc accelerate", "advanced systemcare",
             "reimage", "restoro", "opera gx", "iobit", "ccleaner", "web companion", "shield antivirus", "hp jumpstart",
             "hp wolf", "lenovo vantage", "dell supportassist", "acer care center", "asus giftbox", "mysearch", "conduit",
@@ -86,7 +89,7 @@ namespace Rsolve.Modules
             ("TheDocumentFoundation.LibreOffice", "LibreOffice", false),
             ("Notepad++.Notepad++", "Notepad++", false),
             ("Microsoft.VCRedist.2015+.x64", "Visual C++ (jeux et logiciels)", true),
-            ("Microsoft.DotNet.DesktopRuntime.8", ".NET Desktop 8", false),
+            ("Microsoft.DotNet.DesktopRuntime.10", ".NET Desktop 10", false),
             ("Microsoft.PowerToys", "PowerToys", false),
             ("Discord.Discord", "Discord", false),
             ("Valve.Steam", "Steam", false),
@@ -150,23 +153,8 @@ namespace Rsolve.Modules
 
         System.Threading.Tasks.Task<int> Winget(string args) => WingetAsync(args, WLog);
 
-        /// <summary>
-        /// Lance winget et transmet sa sortie (sans les barres de progression animées).
-        /// Retourne le code de sortie : 9009 si winget est absent.
-        /// </summary>
-        public static async System.Threading.Tasks.Task<int> WingetAsync(string args, Action<string> log)
-        {
-            // winget est un alias d'appli : on passe par cmd pour qu'il soit trouvé
-            var code = await Runner.RunAsync(Runner.Sys("cmd.exe"), "/c winget " + args, l =>
-            {
-                var t = l.Trim();
-                if (t.Length == 0 || t.All(ch => "-\\|/█▒░ ".IndexOf(ch) >= 0) || t.Contains("██")) return;
-                log?.Invoke(t);
-            }, System.Text.Encoding.UTF8);
-            if (code == 9009) log?.Invoke("winget introuvable : installe « Programme d'installation d'application » depuis le Microsoft Store (Windows 10 1809 minimum).");
-            else if (code != 0) log?.Invoke("winget a terminé avec le code " + code + " (0x" + code.ToString("X8") + ").");
-            return code;
-        }
+        /// <summary>Lance winget (voir Core/Winget.cs). Retourne 9009 s'il est absent.</summary>
+        public static System.Threading.Tasks.Task<int> WingetAsync(string args, Action<string> log) => Rsolve.Core.Winget.RunAsync(args, log);
 
         /// <summary>Installe un logiciel du dépôt officiel winget, en silence.</summary>
         public static System.Threading.Tasks.Task<int> WingetInstall(string id, Action<string> log)
@@ -249,6 +237,22 @@ namespace Rsolve.Modules
 
         public override void OnFirstShow() => Reload();
 
+        static RegistryKey OpenRoot(RegistryHive hive, RegistryView view)
+            => hive == RegistryHive.CurrentUser && DesktopUser.IsOther ? Registry.Users.OpenSubKey(DesktopUser.Sid) : RegistryKey.OpenBaseKey(hive, view);
+
+        const string UninstallKey = @"Software\Microsoft\Windows\CurrentVersion\Uninstall";
+
+        static bool StillThere(App a)
+        {
+            try
+            {
+                using (var root = OpenRoot(a.User ? RegistryHive.CurrentUser : RegistryHive.LocalMachine, a.View))
+                using (var k = root.OpenSubKey(UninstallKey + "\\" + a.Key))
+                    return k?.GetValue("DisplayName") != null;
+            }
+            catch { return true; }
+        }
+
         void Reload()
         {
             var list = new List<App>();
@@ -263,8 +267,8 @@ namespace Rsolve.Modules
         {
             try
             {
-                using (var root = RegistryKey.OpenBaseKey(hive, view))
-                using (var key = root.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\Uninstall"))
+                using (var root = OpenRoot(hive, view))
+                using (var key = root.OpenSubKey(UninstallKey))
                 {
                     if (key == null) return;
                     foreach (var sub in key.GetSubKeyNames())
@@ -281,6 +285,9 @@ namespace Rsolve.Modules
                             var app = new App
                             {
                                 Name = name.Trim(),
+                                User = hive == RegistryHive.CurrentUser,
+                                Key = sub,
+                                View = view,
                                 Publisher = k.GetValue("Publisher") as string ?? "",
                                 Version = k.GetValue("DisplayVersion") as string ?? "",
                                 Uninstall = k.GetValue("UninstallString") as string ?? "",
@@ -289,8 +296,8 @@ namespace Rsolve.Modules
                             if (k.GetValue("EstimatedSize") is int kb) app.SizeKb = kb;
                             if (DateTime.TryParseExact(k.GetValue("InstallDate") as string ?? "", "yyyyMMdd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var d))
                                 app.Installed = d;
-                            var low = (app.Name + " " + app.Publisher).ToLowerInvariant();
-                            app.Junk = JunkWords.Any(w => low.Contains(w));
+                            // Mots entiers : « trial » ne doit pas signaler « Industrial »
+                            app.Junk = SafetyRules.HasWord(app.Name + " " + app.Publisher, JunkWords);
                             list.Add(app);
                         }
                     }
@@ -311,6 +318,8 @@ namespace Rsolve.Modules
                 var i = _grid.Rows.Add(a.Name, a.Publisher, a.Version, a.SizeKb > 0 ? Fmt.Size(a.SizeKb * 1024, false) : "",
                     a.Installed.HasValue ? a.Installed.Value.ToString("dd/MM/yyyy") : "");
                 _grid.Rows[i].Tag = a;
+                _grid.Rows[i].Cells[3].Tag = a.SizeKb;
+                _grid.Rows[i].Cells[4].Tag = a.Installed ?? DateTime.MinValue;
                 if (a.Junk) _grid.Rows[i].DefaultCellStyle.ForeColor = Theme.Warning;
             }
             Ui.Fill(_grid, 25);
@@ -327,7 +336,28 @@ namespace Rsolve.Modules
             // Les désinstallateurs MSI passent par msiexec /I : on force /X pour désinstaller
             if (cmd.IndexOf("msiexec", StringComparison.OrdinalIgnoreCase) >= 0)
                 cmd = System.Text.RegularExpressions.Regex.Replace(cmd, @"/I\s*\{", "/X{", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
-            Runner.Tool(Runner.Sys("cmd.exe"), "/c \"" + cmd + "\"");
+            // Entrée du registre de l'utilisateur : n'importe quel programme sans droits a pu l'écrire. On la lance donc avec les
+            // droits normaux de l'utilisateur, jamais en administrateur (le désinstallateur les demandera s'il en a besoin).
+            if (a.User) Runner.Open(Runner.Sys("cmd.exe"), "/c \"" + cmd + "\"");
+            else Runner.Tool(Runner.Sys("cmd.exe"), "/c \"" + cmd + "\"");
+            Watch(a);
+        }
+
+        /// <summary>Attend que le logiciel disparaisse de la liste de Windows (20 minutes au plus), puis actualise et le note dans le rapport.</summary>
+        void Watch(App a)
+        {
+            _count.Text = "Désinstallation de « " + a.Name + " » en cours : la liste se mettra à jour toute seule.";
+            var until = DateTime.Now.AddMinutes(20);
+            var t = new Timer { Interval = 2500 };
+            t.Tick += (s, e) =>
+            {
+                if (IsDisposed || DateTime.Now > until) { t.Dispose(); return; }
+                if (StillThere(a)) return;
+                t.Dispose();
+                InterventionLog.Add("Logiciels", Disks.HealthLevel.Good, "Désinstallé : " + a.Name + (a.Version.Length > 0 ? " " + a.Version : "") + ".");
+                Reload();
+            };
+            t.Start();
         }
     }
 }

@@ -22,12 +22,14 @@
     <Compile Include="..\..\src\RsolveBoiteAOutils\Core\ReportStyle.cs" Link="Src\ReportStyle.cs" />
     <Compile Include="..\..\src\RsolveBoiteAOutils\Core\ClientRules.cs" Link="Src\ClientRules.cs" />
     <Compile Include="..\..\src\RsolveBoiteAOutils\Core\LogRules.cs" Link="Src\LogRules.cs" />
+    <Compile Include="..\..\src\RsolveBoiteAOutils\Core\CrashRules.cs" Link="Src\CrashRules.cs" />
     <Compile Include="..\..\src\RsolveBoiteAOutils\Core\SpaceScanner.cs" Link="Src\SpaceScanner.cs" />
     <Compile Include="..\..\src\RsolveBoiteAOutils\Core\ActionIndex.cs" Link="Src\ActionIndex.cs" />
     <Compile Include="..\..\src\RsolveBoiteAOutils\Core\SessionData.cs" Link="Src\SessionData.cs" />
     <Compile Include="..\..\src\RsolveBoiteAOutils\Core\Check.cs" Link="Src\Check.cs" />
     <Compile Include="..\..\src\RsolveBoiteAOutils\Pilotes\DeviceRules.cs" Link="Src\DeviceRules.cs" />
     <Compile Include="..\..\src\RsolveBoiteAOutils\Disks\DiskModels.cs" Link="Src\DiskModels.cs" />
+    <Compile Include="..\..\src\RsolveBoiteAOutils\Disks\DiskHistory.cs" Link="Src\DiskHistory.cs" />
     <Compile Include="..\..\src\RsolveBoiteAOutils\Disks\DiskTables.cs" Link="Src\DiskTables.cs" />
     <Compile Include="..\..\src\RsolveBoiteAOutils\Disks\Smart.cs" Link="Src\Smart.cs" />
     <Compile Include="..\..\src\RsolveBoiteAOutils\Disks\Native.cs" Link="Src\Native.cs" />

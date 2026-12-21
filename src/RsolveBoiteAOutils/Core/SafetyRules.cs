@@ -68,6 +68,28 @@ namespace Rsolve.Core
             return aligned / 1024;
         }
 
+        // ---------- Démarrage ----------
+
+        /// <summary>Programme lancé au démarrage depuis un dossier où un logiciel normal ne s'installe pas (temporaire, racine des données).</summary>
+        public static bool IsOddStartupFolder(string path)
+        {
+            var p = (path ?? "").Replace('/', '\\').ToLowerInvariant();
+            if (p.Contains("\\temp\\") || p.Contains("\\tmp\\") || p.Contains("\\users\\public\\") || p.Contains("\\$recycle.bin\\")) return true;
+            // Directement dans AppData\Roaming, AppData\Local ou ProgramData, sans dossier à son nom
+            return System.Text.RegularExpressions.Regex.IsMatch(p, @"\\appdata\\(roaming|local)\\[^\\]+$") || System.Text.RegularExpressions.Regex.IsMatch(p, @"\\programdata\\[^\\]+$");
+        }
+
+        /// <summary>Un des mots (ou groupes de mots) est-il présent en entier dans le texte ?</summary>
+        public static bool HasWord(string text, IEnumerable<string> words)
+            => words.Any(w => Regex.IsMatch(text ?? "", @"(?<![\p{L}\d])" + Regex.Escape(w.Trim()) + @"(?![\p{L}\d])", RegexOptions.IgnoreCase));
+
+        /// <summary>Script lancé au démarrage : rare chez un particulier, à regarder.</summary>
+        public static bool IsScript(string path)
+        {
+            var p = (path ?? "").ToLowerInvariant();
+            return new[] { ".vbs", ".js", ".jse", ".vbe", ".wsf", ".ps1", ".bat", ".cmd", ".hta" }.Any(p.EndsWith);
+        }
+
         // ---------- Sauvegarde ----------
 
         /// <summary>Dossiers d'un profil déjà sauvegardés, ou qui ne contiennent pas de données personnelles.</summary>

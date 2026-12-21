@@ -169,8 +169,8 @@ namespace Rsolve.Modules
                 {
                     if (ok()) continue;
                     Log("> Installation de " + id);
-                    var code = await Runner.RunAsync("winget.exe", "install --id " + id + " --exact --source winget --version " + Version
-                        + " --override \"/quiet /norestart /ceip off /features " + option + "\" --accept-package-agreements --accept-source-agreements --disable-interactivity", Log, System.Text.Encoding.UTF8);
+                    var code = await Winget.RunAsync("install --id " + id + " --exact --source winget --version " + Version
+                        + " --override \"/quiet /norestart /ceip off /features " + option + "\" --accept-package-agreements --accept-source-agreements --disable-interactivity", Log);
                     if (ok()) continue;
                     Runner.Open("https://learn.microsoft.com/windows-hardware/get-started/adk-install");
                     throw new Exception("winget n'a pas pu installer " + id + " (code " + code + "). La page de Microsoft s'ouvre : installe l'ADK (cocher « Deployment Tools ») puis « Windows PE add-on », de la même version.");

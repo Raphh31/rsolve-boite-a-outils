@@ -283,8 +283,7 @@ namespace Rsolve.Modules
             _bRtss.Enabled = false;
             _pRtss.Set("Installation de RTSS…", Theme.Muted, Theme.Surface2);
             var log = new StringBuilder();
-            var code = await Runner.RunAsync(Runner.Sys("cmd.exe"),
-                "/c winget install --id " + RtssApp.WingetId + " -e --silent --accept-package-agreements --accept-source-agreements",
+            var code = await Winget.RunAsync("install --id " + RtssApp.WingetId + " -e --source winget --silent --accept-package-agreements --accept-source-agreements --disable-interactivity",
                 l => { lock (log) log.AppendLine(l); });
             _bRtss.Enabled = true;
             if (RtssExe(true) == null)

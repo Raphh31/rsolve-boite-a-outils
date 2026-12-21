@@ -23,6 +23,7 @@ namespace Rsolve.Modules
         {
             public DateTime When;
             public Cat Cat;
+            public long Code;   // code de l'écran bleu, 0 si inconnu
             public string What = "";
             public string Detail = "";
         }
@@ -41,7 +42,9 @@ namespace Rsolve.Modules
             Controls.Add(_page);
             _page.Add(Ui.Label("Plantages", Theme.H1));
             _page.Add(Ui.Muted("Écrans bleus, redémarrages brutaux, erreurs de disque, de matériel ou de carte graphique, lus dans les journaux de Windows. Pratique quand le client dit « il plante de temps en temps »."));
-            _page.Add(_status);
+            var refresh = new RButton("Actualiser");
+            refresh.Click += async (s, e) => { refresh.Enabled = false; await LoadAsync(); refresh.Enabled = true; };
+            _page.Add(Ui.Row(refresh, _status));
             _page.Add(_summary);
             _page.Add(_leads);
             _page.Add(_dumps);
@@ -49,15 +52,19 @@ namespace Rsolve.Modules
             _grid.Columns.Add("date", "Date");
             _grid.Columns.Add("type", "Type");
             _grid.Columns.Add("what", "Événement");
-            _grid.Columns[0].FillWeight = 60;
-            _grid.Columns[1].FillWeight = 60;
-            _grid.Columns[2].FillWeight = 280;
+            _grid.Columns[0].AutoSizeMode = DataGridViewAutoSizeColumnMode.None;
+            _grid.Columns[0].Width = 130;
+            _grid.Columns[1].AutoSizeMode = DataGridViewAutoSizeColumnMode.None;
+            _grid.Columns[1].Width = 100;
             list.Controls.Add(_grid);
             _page.Add(list);
         }
 
-        public override async void OnFirstShow()
+        public override async void OnFirstShow() => await LoadAsync();
+
+        async Task LoadAsync()
         {
+            _status.Text = "Lecture des journaux…";
             var logDir = LogDirectory();
             if (logDir == null && Env.IsWinPE) { _status.Text = "Aucun Windows trouvé sur les disques."; return; }
             var events = await Task.Run(() => Read(logDir));
@@ -85,7 +92,11 @@ namespace Rsolve.Modules
                            "or EventID=55 or EventID=98 or EventID=4101 or EventID=13 or EventID=14 or EventID=17 or EventID=18 or EventID=19 or EventID=1) and " + since + "]]";
             Query(list, "System", logDir, sysQuery);
             Query(list, "Application", logDir, "*[System[(EventID=1000 or EventID=1002) and " + since + "]]");
-            return list.OrderByDescending(e => e.When).ToList();
+            // Un plantage = une ligne, même s'il a laissé trois traces dans le journal
+            var crashes = list.Where(e => e.Cat == Cat.BlueScreen || e.Cat == Cat.PowerLoss).ToList();
+            var keep = CrashRules.OnePerCrash(crashes.Select(e => (e.When, e.Cat == Cat.BlueScreen, e.Code)).ToList());
+            var kept = new HashSet<Ev>(keep.Select(i => crashes[i]));
+            return list.Where(e => !(e.Cat == Cat.BlueScreen || e.Cat == Cat.PowerLoss) || kept.Contains(e)).OrderByDescending(e => e.When).ToList();
         }
 
         static void Query(List<Ev> list, string log, string logDir, string xpath)
@@ -122,7 +133,7 @@ namespace Rsolve.Modules
             var src = r.ProviderName ?? "";
             var id = r.Id;
             var when = r.TimeCreated ?? DateTime.MinValue;
-            Ev E(Cat c, string what, string detail = "") => new Ev { When = when, Cat = c, What = what, Detail = detail };
+            Ev E(Cat c, string what, string detail = "", long stop = 0) => new Ev { When = when, Cat = c, What = what, Detail = detail, Code = stop };
 
             if (src.Contains("Kernel-Power") && id == 41)
             {
@@ -130,21 +141,26 @@ namespace Rsolve.Modules
                 try { code = Convert.ToInt64(r.Properties[0].Value); } catch { }
                 return code == 0
                     ? E(Cat.PowerLoss, "Arrêt brutal sans écran bleu (coupure de courant, bouton maintenu, alimentation ou surchauffe)")
-                    : E(Cat.BlueScreen, "Redémarrage après écran bleu " + BugCheck.Describe(code));
+                    : E(Cat.BlueScreen, "Écran bleu " + BugCheck.Describe(code), "", code);
             }
             if (src == "EventLog" && id == 6008) return E(Cat.PowerLoss, "L'arrêt précédent était inattendu");
             if ((src.Contains("WER-SystemErrorReporting") || src == "BugCheck") && id == 1001)
             {
-                var m = Regex.Match(Msg(r), @"0x[0-9a-fA-F]{8}");
+                // Le premier paramètre contient le code ; le texte complet manque quand on lit le journal d'un autre Windows
+                var text = "";
+                try { text = r.Properties[0].Value as string ?? ""; } catch { }
+                var m = Regex.Match(text, @"0x[0-9a-fA-F]{8}");
+                if (!m.Success) m = Regex.Match(Msg(r), @"0x[0-9a-fA-F]{8}");
                 long code = 0;
                 if (m.Success) code = Convert.ToInt64(m.Value, 16);
-                return E(Cat.BlueScreen, "Écran bleu " + (code != 0 ? BugCheck.Describe(code) : ""));
+                return E(Cat.BlueScreen, "Écran bleu " + (code != 0 ? BugCheck.Describe(code) : ""), "", code);
             }
             if (src == "disk" && (id == 7 || id == 11 || id == 51 || id == 153))
                 return E(Cat.Disk, id == 7 ? "Bloc défectueux sur un disque" : id == 153 ? "Lecture disque réessayée" : id == 51 ? "Erreur lors d'un accès disque" : "Erreur du contrôleur disque", Short(Msg(r)));
             if ((src.Contains("storahci") || src.Contains("stornvme") || src.Contains("iaStor")) && id == 129)
                 return E(Cat.Disk, "Le contrôleur de stockage a dû être réinitialisé (disque qui ne répond plus)", src);
-            if ((src == "Ntfs" || src.Contains("Ntfs")) && (id == 55 || id == 98))
+            // 98 sert aussi à dire « le volume est sain » (niveau Information) : seul un avertissement ou une erreur compte
+            if ((src == "Ntfs" || src.Contains("Ntfs")) && (id == 55 || (id == 98 && r.Level.HasValue && r.Level.Value >= 1 && r.Level.Value <= 3)))
                 return E(Cat.Disk, "Système de fichiers endommagé (NTFS)", Short(Msg(r)));
             if (src.Contains("WHEA-Logger") && (id == 17 || id == 18 || id == 19 || id == 1))
                 return E(Cat.Hardware, id == 18 ? "Erreur matérielle grave (processeur, mémoire ou carte mère)" : "Erreur matérielle corrigée (PCIe, processeur ou mémoire)", Short(Msg(r)));
@@ -183,12 +199,7 @@ namespace Rsolve.Modules
                         using (var s = File.OpenRead(f))
                         {
                             var head = new byte[0x40];
-                            if (s.Read(head, 0, head.Length) == head.Length)
-                            {
-                                var sig = System.Text.Encoding.ASCII.GetString(head, 0, 8);
-                                if (sig == "PAGEDU64") code = BitConverter.ToUInt32(head, 0x38);
-                                else if (sig == "PAGEDUMP") code = BitConverter.ToUInt32(head, 0x20);
-                            }
+                            if (s.Read(head, 0, head.Length) == head.Length) code = CrashRules.DumpCode(head);
                         }
                     }
                     catch { }
@@ -201,6 +212,10 @@ namespace Rsolve.Modules
 
         void Fill(List<Ev> events, List<Dump> dumps)
         {
+            // Deuxième lecture : on garde le titre des cartes et on refait le reste
+            foreach (var c in new[] { _summary, _leads, _dumps })
+                foreach (var old in c.Controls.Cast<Control>().Skip(1).ToList()) { c.Controls.Remove(old); old.Dispose(); }
+            _grid.Rows.Clear();
             _status.Text = events.Count + " événement(s) relevé(s)" + (Env.IsWinPE ? " dans le Windows installé." : ".");
             int Count(Cat c) => events.Count(e => e.Cat == c);
             var rows = new[]
@@ -216,15 +231,9 @@ namespace Rsolve.Modules
             }
 
             var leads = new List<string>();
-            var bsodCodes = events.Where(e => e.Cat == Cat.BlueScreen).Select(e => e.What).ToList();
+            leads.AddRange(CrashRules.Leads(events.Where(e => e.Cat == Cat.BlueScreen).Select(e => e.Code).Concat(dumps.Select(d => d.Code)), Count(Cat.Gpu)));
             if (Count(Cat.Disk) > 0) leads.Add("Erreurs disque : lance le module Disques et un test de surface, vérifie le câble SATA. Sauvegarde les données.");
             if (Count(Cat.Hardware) > 0) leads.Add("Erreurs matérielles (WHEA) : retire tout overclocking (profil XMP/EXPO compris pour tester), mets le BIOS à jour, vérifie les températures et l'alimentation.");
-            if (Count(Cat.Gpu) > 0 || bsodCodes.Any(c => c.Contains("0x116") || c.Contains("0xEA")))
-                leads.Add("Pilote graphique instable : réinstalle le pilote proprement (DDU puis pilote neuf), vérifie la température de la carte graphique.");
-            if (bsodCodes.Any(c => c.Contains("0x1A") || c.Contains("0x50") || c.Contains("0x3B") || c.Contains("0xC2") || c.Contains("0x19")))
-                leads.Add("Codes typiques d'un problème de mémoire ou de pilote : lance le test de mémoire (module Système) et mets à jour les pilotes.");
-            if (bsodCodes.Any(c => c.Contains("0xD1") || c.Contains("0x0A") || c.Contains("0x9F") || c.Contains("0x133")))
-                leads.Add("Codes typiques d'un pilote défaillant : mets à jour les pilotes (réseau, chipset, stockage) et le BIOS.");
             if (Count(Cat.PowerLoss) > 2 && Count(Cat.BlueScreen) == 0)
                 leads.Add("Arrêts brutaux sans écran bleu : souvent l'alimentation, une surchauffe ou une coupure. Vérifie les ventilateurs, la poussière et la prise.");
             var topApp = events.Where(e => e.Cat == Cat.AppCrash).GroupBy(e => e.What).OrderByDescending(g => g.Count()).FirstOrDefault();

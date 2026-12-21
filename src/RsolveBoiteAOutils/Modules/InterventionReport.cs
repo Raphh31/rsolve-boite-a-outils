@@ -130,7 +130,9 @@ ul{margin:0;padding-left:20px;font-size:14px;line-height:1.7} footer{margin-top:
         public static string Save()
         {
             var html = Build();
-            return ClientFiles.SaveReport(ClientFiles.Current, Session.Client, html, Summary());
+            var path = ClientFiles.SaveReport(ClientFiles.Current, Session.Client, html, Summary());
+            if (DiskScanner.Last != null) ClientFiles.SaveDisks(ClientFiles.Current, DiskScanner.Last);
+            return path;
         }
     }
 }

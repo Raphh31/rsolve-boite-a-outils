@@ -79,7 +79,7 @@ namespace Rsolve.Modules
             {
                 var tile = new DiskTile(d) { Width = 268 };
                 tile.Click += (s, e) => Show(d);
-                foreach (Control c in tile.Controls) c.Click += (s, e) => Show(d);
+                foreach (Control c in tile.Controls) { c.Click += (s, e) => Show(d); c.Cursor = Cursors.Hand; }
                 _list.Controls.Add(tile);
             }
             _refresh.Enabled = true;
@@ -143,6 +143,7 @@ namespace Rsolve.Modules
             var diag = new Card("Diagnostic");
             if (d.Problems.Count == 0 && d.Level != HealthLevel.Unknown)
                 diag.Controls.Add(Ui.Label("Aucun problème détecté.", Theme.Body, Theme.Success));
+            if (d.Trend.Length > 0 && !d.Problems.Any(p => p.Contains(d.Trend))) diag.Controls.Add(Ui.Label("•  " + d.Trend, Theme.Body, Theme.Muted, true));
             foreach (var p in d.Problems)
                 diag.Controls.Add(Ui.Label("•  " + p, Theme.Body, d.Level == HealthLevel.Bad ? Theme.Danger : Theme.Warning, true));
             foreach (var a in d.Advice)

@@ -208,6 +208,31 @@ namespace Rsolve.Core
             return path;
         }
 
+        // ---------- Santé des disques au fil des passages ----------
+
+        public static List<Disks.DiskRecord> DiskRecords(PcIdentity pc)
+        {
+            try
+            {
+                var file = Path.Combine(BaseDir, pc.Id, "disques.txt");
+                return File.Exists(file) ? File.ReadAllLines(file, Encoding.UTF8).Select(Disks.DiskRecord.Parse).Where(r => r != null).ToList() : new List<Disks.DiskRecord>();
+            }
+            catch { return new List<Disks.DiskRecord>(); }
+        }
+
+        /// <summary>Ajoute le relevé du jour (un seul par disque et par jour).</summary>
+        public static void SaveDisks(PcIdentity pc, IEnumerable<Disks.DiskInfo> disks)
+        {
+            try
+            {
+                var add = disks.Where(d => (d.HasSmart || d.LifeLeft.HasValue) && !d.IsRemovable && (d.Serial ?? "").Trim().Length >= 4).Select(Disks.DiskRecord.Of).ToList();
+                if (add.Count == 0) return;
+                var all = DiskRecords(pc).Where(r => !(r.When.Date == DateTime.Today && add.Any(a => a.Serial.Equals(r.Serial, StringComparison.OrdinalIgnoreCase)))).Concat(add);
+                File.WriteAllLines(Path.Combine(FolderOf(pc), "disques.txt"), all.Select(r => r.Line()), new UTF8Encoding(false));
+            }
+            catch { }
+        }
+
         public static string ReportPath(PcIdentity pc, ClientRules.Visit v)
             => string.IsNullOrEmpty(v.Report) ? null : Path.Combine(BaseDir, pc.Id, Path.GetFileName(v.Report));
 

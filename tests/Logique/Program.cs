@@ -43,6 +43,8 @@ namespace Rsolve.Tests
             Run("Recherche d'une action", Search);
             Run("Séance : enregistrer et reprendre", SessionRoundTrip);
             Run("Ce qui prend de la place", Space);
+            Run("Plantages : une ligne par écran bleu", Crashes);
+            Run("Disques : évolution entre deux passages", Trend);
             Run("Clonage : table de partitions GPT", CloneGpt);
             Run("Clonage : disque plus petit ou plus grand", ClonePlans);
             Run("Clonage : disque MBR", CloneMbr);
@@ -93,6 +95,54 @@ namespace Rsolve.Tests
                 Check(SpaceScanner.Explain("PAGEFILE.SYS").Length > 0 && SpaceScanner.Explain("photos").Length == 0, "explications");
             }
             finally { try { Directory.Delete(root, true); } catch { } }
+        }
+
+        static void Trend()
+        {
+            // Usure : un SSD à 84 % de vie restante va bien, à 25 % on prévient, à 8 % on remplace
+            foreach (var (life, level) in new[] { (84, HealthLevel.Good), (45, HealthLevel.Good), (25, HealthLevel.Caution), (8, HealthLevel.Bad) })
+            {
+                var ssd = new DiskInfo { IsSsd = true, HasSmart = true, LifeLeft = life };
+                HealthEvaluator.Evaluate(ssd);
+                Check(ssd.Level == level && ssd.Health == life, "SSD à " + life + " % : " + ssd.Level + ", " + ssd.Health);
+            }
+            var old = new DiskRecord { When = new DateTime(2026, 3, 1), Serial = "WD-1234", Model = "WDC", Health = 90, Reallocated = 8, Pending = 0, Written = 1000 };
+            var now = new DiskRecord { When = new DateTime(2026, 12, 1), Serial = "wd-1234", Model = "WDC", Health = 80, Reallocated = 16, Pending = 0, Written = 5_000_001_000 };
+            var c = DiskRecord.Compare(old, now);
+            Check(c.HasValue && c.Value.worse && c.Value.text.Contains("+8 secteur") && c.Value.text.Contains("5 Go"), "dégradation : " + c?.text);
+            now.Reallocated = 8;
+            c = DiskRecord.Compare(old, now);
+            Check(c.HasValue && !c.Value.worse, "valeur élevée mais stable : pas d'alerte");
+            Check(DiskRecord.Compare(old, new DiskRecord { When = now.When, Serial = "AUTRE" }) == null, "autre disque : rien à comparer");
+            var r = DiskRecord.Parse(now.Line());
+            Check(r.When == now.When && r.Serial == now.Serial && r.Written == now.Written && r.LifeLeft == null && r.Reallocated == 8, "relevé enregistré et relu");
+            Check(DiskRecord.Parse("abîmé") == null, "ligne abîmée");
+            old.LifeLeft = 60; now.LifeLeft = 20;
+            c = DiskRecord.Compare(old, now);
+            Check(c.Value.worse && c.Value.text.Contains("fin de vie"), "usure rapide signalée");
+        }
+
+        static void Crashes()
+        {
+            var t = new DateTime(2026, 12, 1, 10, 0, 0);
+            var list = new List<(DateTime, bool, long)>
+            {
+                (t, true, 0x124), (t.AddMinutes(1), true, 0x124), (t.AddMinutes(1), false, 0),      // un écran bleu, trois traces
+                (t.AddHours(5), false, 0), (t.AddHours(5).AddMinutes(2), false, 0),                 // une coupure, deux traces
+                (t.AddHours(8), true, 0x1A), (t.AddHours(8).AddMinutes(5), true, 0x50),             // deux écrans bleus différents, rapprochés
+            };
+            var keep = CrashRules.OnePerCrash(list);
+            Check(keep.Count == 4, "4 plantages et pas 7 (" + string.Join(",", keep) + ")");
+            Check(keep.Count(i => list[i].Item2) == 3, "3 écrans bleus");
+            var head = new byte[0x40];
+            System.Text.Encoding.ASCII.GetBytes("PAGEDUMP").CopyTo(head, 0);
+            head[0x20] = 0x4C; head[0x21] = 0x01; head[0x28] = 0xD1;
+            Check(CrashRules.DumpCode(head) == 0xD1, "minidump 32 bits");
+            System.Text.Encoding.ASCII.GetBytes("PAGEDU64").CopyTo(head, 0);
+            head[0x38] = 0x9F;
+            Check(CrashRules.DumpCode(head) == 0x9F, "minidump 64 bits");
+            Check(CrashRules.Leads(new long[] { 0x1AB }, 0).Count == 0, "0x1AB n'est pas 0x1A");
+            Check(CrashRules.Leads(new long[] { 0x124 }, 0).Count == 1 && CrashRules.Leads(new long[0], 2).Count == 1, "pistes");
         }
 
         const long Mib = 2048;   // 1 Mio en secteurs de 512 octets
@@ -259,6 +309,10 @@ namespace Rsolve.Tests
             Check(ActionIndex.Find("wifi").Count >= 3, "« wifi » trouve plusieurs outils");
             Check(ActionIndex.Find("wi-fi").Count >= 3, "« wi-fi » aussi");
             Check(First("bsod") == "Écrans bleus et plantages", "« bsod »");
+            Check(!SafetyRules.HasWord("Industrial Tools", new[] { "trial" }) && SafetyRules.HasWord("Office Trial", new[] { "trial" }), "mot entier seulement");
+            Check(SafetyRules.HasWord("Booking.com", new[] { "booking.com" }) && SafetyRules.HasWord("AVG Antivirus", new[] { "avg" }), "mots avec point ou majuscules");
+            Check(SafetyRules.IsOddStartupFolder(@"C:\Users\a\AppData\Roaming\x.exe") && !SafetyRules.IsOddStartupFolder(@"C:\Users\a\AppData\Local\Discord\Update.exe"), "dossier inhabituel au démarrage");
+            Check(SafetyRules.IsScript(@"C:\a\B.VBS") && !SafetyRules.IsScript(@"C:\a\b.exe"), "script au démarrage");
             Check(First("son") == "Plus de son", "« son » : " + First("son"));
             Check(ActionIndex.Find("xyzxyz").Count == 0, "rien trouvé");
             Check(ActionIndex.Find("  ").Count == 0, "recherche vide");
