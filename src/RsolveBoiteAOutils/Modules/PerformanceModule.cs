@@ -163,6 +163,8 @@ namespace Rsolve.Modules
             {
                 _liveNotice.Text = HardwareMonitor.Status;
             }
+            // Capteurs muets pendant le test : plus de surveillance de la température, donc plus de test
+            if (_stress.Running && (DateTime.Now - _stressLast).TotalSeconds > 15) EndStress("Arrêt de sécurité : les capteurs ne répondent plus.");
             BenchTick();
             if (_ovActive) UpdateOverlay(snap?.Key);
         }
@@ -967,7 +969,8 @@ namespace Rsolve.Modules
         Label _stressStatus, _stressResult;
         LiveChart _stressTemp, _stressClock;
         List<KeyMetrics> _stressSamples = new List<KeyMetrics>();
-        DateTime _stressStart;
+        DateTime _stressStart, _stressLast;
+        IDisposable _stressOp;
         int _stressSeconds;
         int _overheat;
 
@@ -1017,12 +1020,15 @@ namespace Rsolve.Modules
                           ".\nSans elle, le test ne peut pas surveiller la chauffe ni s'arrêter tout seul. Le lancer quand même ?";
                 if (DarkMessageBox.Show(FindForm(), msg, "Rsolve", MessageBoxButtons.YesNo, MessageBoxIcon.Warning) != DialogResult.Yes) return;
             }
+            if (SystemInformation.PowerStatus.PowerLineStatus == PowerLineStatus.Offline &&
+                !Dialogs.Confirm(FindForm(), "Le PC est sur batterie : Windows bride le processeur et le test ne voudra rien dire.\n\nBranche le chargeur. Lancer quand même ?")) return;
             _stressSamples = new List<KeyMetrics>();
             _stressSeconds = StressDurations[Math.Max(0, _stressDuration.SelectedIndex)].seconds;
             _stressTemp.Clear();
             _stressClock.Clear();
             _overheat = 0;
-            _stressStart = DateTime.Now;
+            _stressStart = _stressLast = DateTime.Now;
+            _stressOp = Operations.Begin("Test de chauffe");
             _stress.Start();
             _stressButton.Text = "Arrêter le test";
             _stressButton.Primary = false;
@@ -1033,6 +1039,7 @@ namespace Rsolve.Modules
 
         void StressTick(KeyMetrics k)
         {
+            _stressLast = DateTime.Now;
             _stressSamples.Add(k);
             _stressTemp.Push(k.CpuTemp, k.CpuPower);
             _stressClock.Push(k.CpuClock);
@@ -1048,6 +1055,8 @@ namespace Rsolve.Modules
         void EndStress(string why)
         {
             _stress.Stop();
+            _stressOp?.Dispose();
+            _stressOp = null;
             _stressButton.Text = "Lancer le test";
             _stressButton.Primary = true;
             _stressDuration.Enabled = true;
