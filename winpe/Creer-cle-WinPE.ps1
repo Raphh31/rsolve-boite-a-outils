@@ -51,9 +51,10 @@ function Dism-Ok([string]$quoi, [string[]]$arguments, [switch]$Facultatif) {
 }
 
 function Lancer-Cmd([string]$quoi, [string]$ligne) {
-    # Des guillemets autour de toute la ligne : cmd /c retire les premiers et les derniers
+    # La ligne passe par une variable : donnée en argument, PowerShell 5.1 y ajoute des guillemets et cmd ne la comprend plus
     $ErrorActionPreference = 'Continue'
-    $sortie = cmd.exe /s /c "`"$ligne`"" 2>&1
+    $env:RSOLVE_LIGNE = $ligne
+    $sortie = cmd.exe /d /c '%RSOLVE_LIGNE%' 2>&1
     if ($LASTEXITCODE -ne 0) {
         $detail = ($sortie | Where-Object { "$_".Trim() } | Select-Object -Last 4) -join ' '
         throw "$quoi (code $LASTEXITCODE) : $detail"
@@ -125,7 +126,7 @@ if (Test-Path $Dossier) {
     else { Stop-Avec "le dossier $Dossier existe déjà et n'a pas été créé par ce script : choisis-en un autre avec -Dossier." }
 }
 Info "Copie des fichiers WinPE (copype)"
-try { Lancer-Cmd "copype a échoué" "call `"$env1`" >nul && copype amd64 `"$Dossier`"" } catch { Stop-Avec $_.Exception.Message }
+try { Lancer-Cmd "copype a échoué" "call `"$env1`" >nul & copype amd64 `"$Dossier`"" } catch { Stop-Avec $_.Exception.Message }
 if (-not (Test-Path "$Dossier\media\sources\boot.wim")) { Stop-Avec "copype n'a pas créé boot.wim." }
 Set-Content -LiteralPath $temoin -Value "Dossier de travail de Creer-cle-WinPE.ps1 (Rsolve). Peut être supprimé." -Encoding UTF8
 
@@ -240,7 +241,7 @@ if ($Cle) {
         for ($i = 0; $i -lt 20 -and -not (Test-Path "$($Cle):\"); $i++) { Start-Sleep -Milliseconds 500 }
 
         Info "Écriture sur la clé $($Cle):"
-        Lancer-Cmd "écriture de la clé" "call `"$env1`" >nul && MakeWinPEMedia /UFD /F `"$Dossier`" $($Cle):$bootex"
+        Lancer-Cmd "écriture de la clé" "call `"$env1`" >nul & MakeWinPEMedia /UFD /F `"$Dossier`" $($Cle):$bootex"
         if (-not (Test-Path "$($Cle):\sources\boot.wim") -or -not (Test-Path "$($Cle):\EFI\Boot\bootx64.efi")) { throw "il manque des fichiers de démarrage sur la clé" }
 
         # La Boîte à outils range fiches, rapports et réglages à côté de son exe : le même endroit sous Windows et dans WinPE
@@ -255,7 +256,7 @@ if ($Cle) {
     Info "Création de l'ISO"
     try {
         if (Test-Path $Iso) { Remove-Item $Iso -Force }
-        Lancer-Cmd "création de l'ISO" "call `"$env1`" >nul && MakeWinPEMedia /ISO `"$Dossier`" `"$Iso`"$bootex"
+        Lancer-Cmd "création de l'ISO" "call `"$env1`" >nul & MakeWinPEMedia /ISO `"$Dossier`" `"$Iso`"$bootex"
         if (-not (Test-Path $Iso)) { throw "le fichier ISO n'a pas été créé" }
     } catch { Stop-Avec $_.Exception.Message }
     Ok "ISO prête : $Iso ($([math]::Round((Get-Item $Iso).Length/1MB)) Mo)"

@@ -64,20 +64,15 @@ jobs:
         shell: pwsh
         run: |
           $adk = "${env:ProgramFiles(x86)}\Windows Kits\10\Assessment and Deployment Kit"
+          # Comme l'appli : installateurs de Microsoft (la fiche winget ne correspond plus à leurs fichiers)
           $paquets = @(
-            @('Microsoft.WindowsADK', 'OptionId.DeploymentTools', "$adk\Deployment Tools\DandISetEnv.bat", 'https://go.microsoft.com/fwlink/?linkid=2289980'),
-            @('Microsoft.WindowsADK.WinPEAddon', 'OptionId.WindowsPreinstallationEnvironment', "$adk\Windows Preinstallation Environment\amd64\WinPE_OCs", 'https://go.microsoft.com/fwlink/?linkid=2289981'))
+            @('OptionId.DeploymentTools', "$adk\Deployment Tools\DandISetEnv.bat", 'https://go.microsoft.com/fwlink/?linkid=2289980'),
+            @('OptionId.WindowsPreinstallationEnvironment', "$adk\Windows Preinstallation Environment\amd64\WinPE_OCs", 'https://go.microsoft.com/fwlink/?linkid=2289981'))
           foreach ($p in $paquets) {
-            if (Get-Command winget -ErrorAction SilentlyContinue) {
-              winget install --id $p[0] --exact --source winget --version 10.1.26100.2454 --override "/quiet /norestart /ceip off /features $($p[1])" --accept-package-agreements --accept-source-agreements --disable-interactivity
-              Write-Host "winget : $($p[0]) code $LASTEXITCODE, présent : $(Test-Path $p[2])"
-            }
-            if (-not (Test-Path $p[2])) {
-              $exe = Join-Path $env:RUNNER_TEMP "$($p[0]).exe"
-              Invoke-WebRequest $p[3] -OutFile $exe
-              $r = Start-Process $exe -ArgumentList "/quiet /norestart /ceip off /features $($p[1])" -Wait -PassThru
-              Write-Host "installateur : $($p[0]) code $($r.ExitCode), présent : $(Test-Path $p[2])"
-            }
+            $setup = Join-Path $env:RUNNER_TEMP "$($p[0]).exe"
+            Invoke-WebRequest $p[2] -OutFile $setup
+            $r = Start-Process $setup -ArgumentList "/quiet /norestart /ceip off /features $($p[0])" -Wait -PassThru
+            Write-Host "$($p[0]) $((Get-Item $setup).VersionInfo.ProductVersion) : code $($r.ExitCode), présent : $(Test-Path $p[1]), signé par : $((Get-AuthenticodeSignature $setup).SignerCertificate.Subject)"
           }
           $exe = (Resolve-Path "src/RsolveBoiteAOutils/bin/Release/net48/RsolveBoiteAOutils.exe").Path
           $iso = Join-Path $env:RUNNER_TEMP 'essai.iso'

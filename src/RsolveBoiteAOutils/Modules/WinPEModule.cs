@@ -155,25 +155,43 @@ namespace Rsolve.Modules
             finally { _busy = false; OnShow(); }
         }
 
-        /// <summary>ADK et module WinPE dans la même version (des versions différentes ne s'entendent pas), par winget, sinon la page de Microsoft.</summary>
+        /// <summary>
+        /// ADK et module WinPE dans la même version (des versions différentes ne s'entendent pas), avec les installateurs de Microsoft
+        /// (signature vérifiée), sinon la page de Microsoft. Pas par winget : sa fiche ne correspond plus aux fichiers de Microsoft,
+        /// l'installation s'arrête sur une erreur d'empreinte.
+        /// </summary>
         async Task<string> InstallAdkAsync()
         {
-            const string Version = "10.1.26100.2454";
             if (!Dialogs.Confirm(FindForm(), "Installer Windows ADK et son module WinPE (Microsoft, environ 2 Go) sur ce PC ?\n\nÀ faire sur TON PC, pas chez un client.")) return null;
             using (Operations.Begin("Installation des outils WinPE"))
-                foreach (var (id, option, ok) in new (string, string, Func<bool>)[]
+                foreach (var (name, url, option, ok) in new (string, string, string, Func<bool>)[]
                          {
-                             ("Microsoft.WindowsADK", "OptionId.DeploymentTools", () => HasAdk),
-                             ("Microsoft.WindowsADK.WinPEAddon", "OptionId.WindowsPreinstallationEnvironment", () => HasPe),
+                             ("Windows ADK", "https://go.microsoft.com/fwlink/?linkid=2289980", "OptionId.DeploymentTools", () => HasAdk),
+                             ("Module WinPE", "https://go.microsoft.com/fwlink/?linkid=2289981", "OptionId.WindowsPreinstallationEnvironment", () => HasPe),
                          })
                 {
                     if (ok()) continue;
-                    Log("> Installation de " + id);
-                    var code = await Winget.RunAsync("install --id " + id + " --exact --source winget --version " + Version
-                        + " --override \"/quiet /norestart /ceip off /features " + option + "\" --accept-package-agreements --accept-source-agreements --disable-interactivity", Log);
-                    if (ok()) continue;
+                    string problem;
+                    var dir = SecureTemp.NewDirectory("rsolve-adk");
+                    try
+                    {
+                        var exe = Path.Combine(dir, "installer.exe");
+                        Log("> " + name + " : téléchargement chez Microsoft");
+                        await Task.Run(() => Rsolve.Perf.ToolBox.Download(url, exe));
+                        if (!RsolvePilotes.Infra.Authenticode.IsSignedBy(exe, "Microsoft Corporation")) problem = "le fichier téléchargé n'est pas signé par Microsoft, il n'a pas été lancé";
+                        else
+                        {
+                            Log("> " + name + " : installation (quelques minutes, sans fenêtre)");
+                            var code = await Runner.RunAsync(exe, "/quiet /norestart /ceip off /features " + option, Log);
+                            problem = "l'installateur s'est arrêté (code " + code + ")";
+                        }
+                    }
+                    catch (OperationCanceledException) { throw; }
+                    catch (Exception ex) { problem = ex.Message; }
+                    finally { SecureTemp.Delete(dir); }
+                    if (ok()) { Log(name + " installé."); continue; }
                     Runner.Open("https://learn.microsoft.com/windows-hardware/get-started/adk-install");
-                    throw new Exception("winget n'a pas pu installer " + id + " (code " + code + "). La page de Microsoft s'ouvre : installe l'ADK (cocher « Deployment Tools ») puis « Windows PE add-on », de la même version.");
+                    throw new Exception(name + " : " + problem + ".\n\nLa page de Microsoft s'ouvre : installe l'ADK (cocher « Deployment Tools ») puis « Windows PE add-on », de la même version.");
                 }
             return "Outils installés. Tu peux créer la clé.";
         }

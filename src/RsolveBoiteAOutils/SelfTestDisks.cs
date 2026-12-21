@@ -102,8 +102,16 @@ namespace Rsolve
                     // Juste ce dont bcdboot a besoin, repris du Windows de la machine
                     var win = Environment.GetFolderPath(Environment.SpecialFolder.Windows);
                     CopyDir(Path.Combine(win, "Boot"), root + @"Windows\Boot");
-                    foreach (var f in new[] { @"System32\config\BCD-Template", @"System32\winload.efi", @"System32\winload.exe" })
-                        if (File.Exists(Path.Combine(win, f))) File.Copy(Path.Combine(win, f), root + "Windows\\" + f, true);
+                    var needed = new List<string> { @"System32\config\BCD-Template", @"System32\winload.efi", @"System32\winload.exe", @"System32\bootstr.dll", @"System32\ntoskrnl.exe" };
+                    // Textes du menu de démarrage, dans chaque langue installée
+                    foreach (var dir in Directory.GetDirectories(Path.Combine(win, "System32"), "??-??"))
+                        foreach (var mui in new[] { "bootstr.dll.mui", "winload.efi.mui", "winload.exe.mui" })
+                            needed.Add(@"System32\" + Path.GetFileName(dir) + "\\" + mui);
+                    foreach (var f in needed.Where(f => File.Exists(Path.Combine(win, f))))
+                    {
+                        Directory.CreateDirectory(Path.GetDirectoryName(root + "Windows\\" + f));
+                        File.Copy(Path.Combine(win, f), root + "Windows\\" + f, true);
+                    }
                     var log = "";
                     var (ok, message) = await BootRepair.RepairAsync(root + "Windows", s => log += s + " | ");
                     if (!ok) throw new Exception(message + " : " + log);
@@ -171,7 +179,7 @@ namespace Rsolve
                     if (File.ReadAllText(job.Target + @"\Client\Documents\ouvert.txt") != "contenu ouvert") throw new Exception("fichier ouvert pas copié");
 
                     // Destination trop petite : refusée avant de commencer
-                    var tiny = await Create("petite-cle", 60);
+                    var tiny = await Create("petite-cle", 45);
                     var l2 = BootRepair.FreeLetter();
                     await Dp(tiny, "create partition primary", "format quick fs=fat32 label=CLE", "assign letter=" + l2);
                     var refused = new Modules.BackupJob { Root = root, Profiles = { "Client" }, RelPaths = { "Desktop", "Documents" }, Browsers = false, Mail = false, Apps = false, Dest = l2 + ":\\" }.Prepare(null);
