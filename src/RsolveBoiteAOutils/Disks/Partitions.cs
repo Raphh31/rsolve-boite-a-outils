@@ -43,6 +43,7 @@ namespace Rsolve.Disks
         public bool IsOffline;
         public bool IsReadOnly;
         public string Bus = "";
+        public string Identity = "";     // identifiant GPT ou signature MBR (le même sur un disque et son clone)
         public List<PartInfo> Parts = new List<PartInfo>();
         public bool HoldsWindows => IsBoot || IsSystem;
     }
@@ -72,6 +73,7 @@ namespace Rsolve.Disks
                     IsSystem = Wmi.Str(d, "IsSystem") == "True",
                     IsOffline = Wmi.Str(d, "IsOffline") == "True",
                     IsReadOnly = Wmi.Str(d, "IsReadOnly") == "True",
+                    Identity = style == 2 ? Wmi.Str(d, "Guid") : style == 1 ? Wmi.Str(d, "Signature") : "",
                     Bus = bus == 17 ? "NVMe" : bus == 11 ? "SATA" : bus == 7 ? "USB" : bus == 8 ? "RAID" : "",
                 });
             }

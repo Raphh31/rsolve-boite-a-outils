@@ -7,7 +7,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using Rsolve.Core;
 using Rsolve.Disks;
-using RsolvePilotes.Infra;
+using SecureTemp = RsolvePilotes.Infra.SecureTemp;
 
 namespace Rsolve
 {
@@ -109,6 +109,28 @@ namespace Rsolve
                     if (!ok) throw new Exception(message + " : " + log);
                     if (Layout(big).Parts.Any(p => p.Kind == "EFI" && p.Letter != '\0')) throw new Exception("la partition EFI a gardé une lettre");
                     return message;
+                });
+
+                test("Récupération déplacée au bout du disque pour agrandir C:", async () =>
+                {
+                    // Le cas classique après un clonage « simple » : C:, puis la récupération, puis tout l'espace libre
+                    var d = await Create("recup", 3000);
+                    var letter = BootRepair.FreeLetter();
+                    await Dp(d, "convert gpt noerr", "create partition primary size=800", "format quick fs=ntfs label=Windows", "assign letter=" + letter,
+                        "create partition primary size=300", "format quick fs=ntfs label=Recup", "set id=de94bba4-06d1-4d40-a16a-bfd50179d6ac override", "gpt attributes=0x8000000000000001");
+                    var h = Fill(letter + ":\\", 60, 3);
+                    var l = Layout(d);
+                    var main = l.Parts.First(p => p.Kind == "Données");
+                    var move = RecoveryMover.Find(l, main);
+                    if (move == null) throw new Exception("situation non reconnue");
+                    var log = new List<string>();
+                    if (!await RecoveryMover.MoveAsync(l, main, move, log.Add)) throw new Exception(string.Join(" | ", log));
+                    var after = Layout(d);
+                    var c = after.Parts.First(p => p.Kind == "Données");
+                    var r = after.Parts.First(p => p.Kind == "Récupération");
+                    if (c.Size < 1900L * 1024 * 1024 || r.Offset < c.Offset + c.Size) throw new Exception("mauvaise disposition : " + c.Size + " / " + r.Offset);
+                    Same(h, letter + ":\\");
+                    return "C: passe de " + Fmt.Size(main.Size) + " à " + Fmt.Size(c.Size) + ", récupération recréée (" + Fmt.Size(r.Size) + ")";
                 });
 
                 test("Clonage d'un disque MBR de données (nouveaux identifiants)", async () =>
