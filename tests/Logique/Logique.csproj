@@ -28,6 +28,7 @@
     <Compile Include="..\..\src\RsolveBoiteAOutils\Core\Check.cs" Link="Src\Check.cs" />
     <Compile Include="..\..\src\RsolveBoiteAOutils\Pilotes\DeviceRules.cs" Link="Src\DeviceRules.cs" />
     <Compile Include="..\..\src\RsolveBoiteAOutils\Disks\DiskModels.cs" Link="Src\DiskModels.cs" />
+    <Compile Include="..\..\src\RsolveBoiteAOutils\Disks\DiskTables.cs" Link="Src\DiskTables.cs" />
     <Compile Include="..\..\src\RsolveBoiteAOutils\Disks\Smart.cs" Link="Src\Smart.cs" />
     <Compile Include="..\..\src\RsolveBoiteAOutils\Disks\Native.cs" Link="Src\Native.cs" />
     <Compile Include="..\..\src\RsolveBoiteAOutils\Disks\HealthEvaluator.cs" Link="Src\HealthEvaluator.cs" />

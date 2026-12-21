@@ -140,7 +140,7 @@ namespace Rsolve.UI
                 if (e.KeyCode == Keys.Down && _found.Visible) { (_found.Controls.Cast<Control>().OfType<Button>().FirstOrDefault())?.Focus(); e.SuppressKeyPress = true; }
             };
 
-            var version = new Label
+            _version = new Label
             {
                 Text = "Version " + Assembly.GetExecutingAssembly().GetName().Version.ToString(3),
                 Dock = DockStyle.Bottom,
@@ -173,7 +173,7 @@ namespace Rsolve.UI
             side.Controls.Add(_busy);
             side.Controls.Add(endWrap);
             side.Controls.Add(_updateButton);
-            side.Controls.Add(version);
+            side.Controls.Add(_version);
             side.Controls.Add(searchWrap);
             side.Controls.Add(sub);
             side.Controls.Add(logo);
@@ -272,8 +272,17 @@ namespace Rsolve.UI
                 var buttons = _nav.Controls.OfType<Button>().ToList();
                 var labels = _nav.Controls.OfType<Label>().ToList();
                 if (buttons.Count == 0) return;
-                int free = _nav.Height - _nav.Padding.Vertical - labels.Sum(l => l.Height + l.Margin.Vertical) - buttons.Sum(b => b.Margin.Vertical) - 2;
-                int h = Math.Max(Scaling.Px(25), Math.Min(Scaling.Px(34), free / buttons.Count));
+                int fixedPart = _nav.Padding.Vertical + buttons.Sum(b => b.Margin.Vertical) + 2;
+                // Peu de place : les titres de groupe se resserrent aussi
+                var tight = _nav.Height < fixedPart + labels.Count * Scaling.Px(28) + buttons.Count * Scaling.Px(28);
+                foreach (var l in labels)
+                {
+                    var m = new Padding(0, tight ? 1 : Scaling.Px(4), 0, 0);
+                    if (l.Margin != m) l.Margin = m;
+                    if (l.Height != Scaling.Px(tight ? 19 : 24)) l.Height = Scaling.Px(tight ? 19 : 24);
+                }
+                int free = _nav.Height - fixedPart - labels.Sum(l => l.Height + l.Margin.Vertical);
+                int h = Math.Max(Scaling.Px(23), Math.Min(Scaling.Px(34), free / buttons.Count));
                 foreach (var b in buttons) if (b.Height != h) b.Height = h;
                 // Largeur disponible, moins la barre de défilement si elle est quand même là
                 var w = _nav.ClientSize.Width - 2;
@@ -287,7 +296,19 @@ namespace Rsolve.UI
         readonly FlowLayoutPanel _found = new FlowLayoutPanel();
         readonly DarkTextBox _search = new DarkTextBox { Placeholder = "Rechercher (Ctrl+K)" };
         readonly Label _busy = new Label();
+        Label _version;
         string _activeTitle;
+
+        /// <summary>Captures d'écran (Captures.cs) : fenêtre plus grande que l'écran de la machine de test.</summary>
+        public Size? FreeSize;
+
+        protected override void WndProc(ref Message m)
+        {
+            base.WndProc(ref m);
+            if (m.Msg != 0x24 || !FreeSize.HasValue) return;   // WM_GETMINMAXINFO : ptMaxTrackSize
+            System.Runtime.InteropServices.Marshal.WriteInt32(m.LParam, 32, FreeSize.Value.Width);
+            System.Runtime.InteropServices.Marshal.WriteInt32(m.LParam, 36, FreeSize.Value.Height);
+        }
 
         protected override bool ProcessCmdKey(ref Message msg, Keys keyData)
         {
@@ -332,6 +353,7 @@ namespace Rsolve.UI
             if (_update == null) return;
             _updateButton.Text = "Version " + _update.Version.ToString(3) + " disponible";
             _updateButton.Visible = true;
+            _version.Visible = false;   // le bouton dit déjà l'essentiel, et la place manque sur un petit écran
         }
 
         async System.Threading.Tasks.Task ApplyUpdateAsync()

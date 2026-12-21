@@ -163,6 +163,19 @@ namespace Rsolve
             return _failed;
         }
 
+        /// <summary>Essais sur disques virtuels (voir SelfTestDisks) : « --autotest-disques resultat.txt ».</summary>
+        public static int RunDisks(string outFile)
+        {
+            Line("Rsolve Boîte à outils : essais sur disques virtuels du " + DateTime.Now.ToString("dd/MM/yyyy HH:mm"));
+            Line("");
+            try { SelfTestDisks.RunAsync((name, f) => Test(name, () => f().GetAwaiter().GetResult(), 600)).GetAwaiter().GetResult(); }
+            catch (Exception ex) { _failed++; Line("ÉCHEC " + ex); }
+            Line("");
+            Line(_ok + " réussi(s), " + _failed + " échec(s) sur disques virtuels.");
+            try { File.WriteAllText(outFile, Out.ToString(), new UTF8Encoding(true)); } catch { }
+            return _failed;
+        }
+
         static string Describe(object result)
         {
             if (result == null) return "rien à signaler";

@@ -15,8 +15,7 @@ namespace Rsolve.UI
     {
         [DllImport("user32.dll")] static extern IntPtr GetWindowDC(IntPtr hwnd);
         [DllImport("user32.dll")] static extern int ReleaseDC(IntPtr hwnd, IntPtr dc);
-        [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern IntPtr SendMessage(IntPtr hwnd, int msg, IntPtr wParam, string lParam);
-        const int WM_PAINT = 0x000F, WM_NCPAINT = 0x0085, EM_SETCUEBANNER = 0x1501;
+        const int WM_PAINT = 0x000F, WM_NCPAINT = 0x0085;
 
         /// <summary>Texte gris affiché quand le champ est vide.</summary>
         public string Placeholder = "";
@@ -29,14 +28,17 @@ namespace Rsolve.UI
             Font = Theme.Body;
         }
 
-        protected override void OnHandleCreated(EventArgs e)
-        {
-            base.OnHandleCreated(e);
-            if (!Multiline && !string.IsNullOrEmpty(Placeholder)) SendMessage(Handle, EM_SETCUEBANNER, (IntPtr)1, Placeholder);
-        }
+        protected override void OnGotFocus(EventArgs e) { base.OnGotFocus(e); Border(); Invalidate(); }
+        protected override void OnLostFocus(EventArgs e) { base.OnLostFocus(e); Border(); Invalidate(); }
+        protected override void OnTextChanged(EventArgs e) { base.OnTextChanged(e); if (Placeholder.Length > 0 && TextLength <= 1) Invalidate(); }
 
-        protected override void OnGotFocus(EventArgs e) { base.OnGotFocus(e); Border(); }
-        protected override void OnLostFocus(EventArgs e) { base.OnLostFocus(e); Border(); }
+        /// <summary>L'aide grise de Windows est presque invisible sur fond sombre : on la dessine dans la couleur du thème.</summary>
+        void DrawPlaceholder()
+        {
+            if (TextLength > 0 || string.IsNullOrEmpty(Placeholder) || Multiline) return;
+            using (var g = CreateGraphics())
+                TextRenderer.DrawText(g, Placeholder, Font, new Rectangle(Scaling.Px(1), 0, ClientSize.Width - 2, ClientSize.Height), Theme.Muted, TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis);
+        }
 
         protected override void OnKeyDown(KeyEventArgs e)
         {
@@ -48,6 +50,7 @@ namespace Rsolve.UI
         protected override void WndProc(ref Message m)
         {
             base.WndProc(ref m);
+            if (m.Msg == WM_PAINT) DrawPlaceholder();
             if (m.Msg == WM_NCPAINT || m.Msg == WM_PAINT) Border();
         }
 

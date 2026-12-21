@@ -46,6 +46,17 @@ jobs:
           path: ${{ runner.temp }}/autotest.txt
           retention-days: 7
 
+      # Clonage et réparation du démarrage essayés pour de vrai, sur des disques virtuels créés puis supprimés
+      - name: Essais sur disques virtuels
+        timeout-minutes: 25
+        shell: pwsh
+        run: |
+          $exe = Resolve-Path "src/RsolveBoiteAOutils/bin/Release/net48/RsolveBoiteAOutils.exe"
+          $out = Join-Path $env:RUNNER_TEMP "autotest-disques.txt"
+          $p = Start-Process -FilePath $exe -ArgumentList "--autotest-disques", "`"$out`"" -Wait -PassThru
+          if (Test-Path $out) { Get-Content $out -Encoding UTF8 } else { Write-Host "Pas de résultat écrit." }
+          if ($p.ExitCode -ne 0) { Write-Error "Disques virtuels : code $($p.ExitCode) (nombre d'échecs)"; exit 1 }
+
       # Images de chaque écran, pour relire l'interface sans PC sous la main.
       # « [captures] » dans le message du commit : elles sont aussi écrites dans le journal (zip en Base64).
       - name: Captures des écrans

@@ -43,6 +43,10 @@ namespace Rsolve.Tests
             Run("Recherche d'une action", Search);
             Run("Séance : enregistrer et reprendre", SessionRoundTrip);
             Run("Ce qui prend de la place", Space);
+            Run("Clonage : table de partitions GPT", CloneGpt);
+            Run("Clonage : disque plus petit ou plus grand", ClonePlans);
+            Run("Clonage : disque MBR", CloneMbr);
+            Run("Clonage : zones utilisées", CloneExtents);
             Console.WriteLine(_ok + " vérification(s) réussie(s), " + _ko + " échec(s).");
             return _ko == 0 ? 0 : 1;
         }
@@ -89,6 +93,161 @@ namespace Rsolve.Tests
                 Check(SpaceScanner.Explain("PAGEFILE.SYS").Length > 0 && SpaceScanner.Explain("photos").Length == 0, "explications");
             }
             finally { try { Directory.Delete(root, true); } catch { } }
+        }
+
+        const long Mib = 2048;   // 1 Mio en secteurs de 512 octets
+
+        /// <summary>Disque Windows typique : EFI, MSR, C:, récupération.</summary>
+        static DiskTable WindowsDisk(long cMib, long recoveryGapMib = 0)
+        {
+            var t = new DiskTable { IsGpt = true, Mbr = new byte[512], DiskId = Guid.NewGuid() };
+            long at = Mib;
+            void Add(Guid type, long mib, long gap = 0)
+            {
+                at += gap * Mib;
+                t.Entries.Add(new DiskTable.Entry { Slot = t.Entries.Count, Type = type, Id = Guid.NewGuid(), Start = at, End = at + mib * Mib - 1 });
+                at += mib * Mib;
+            }
+            Add(DiskTable.EfiType, 100); Add(DiskTable.MsrType, 16); Add(DiskTable.DataType, cMib); Add(DiskTable.RecoveryType, 700, recoveryGapMib);
+            return t;
+        }
+
+        static byte[] Disk(DiskTable t, long sectors)
+        {
+            var d = new byte[sectors * 512];
+            foreach (var (lba, data) in t.Build(sectors)) Array.Copy(data, 0, d, lba * 512, data.Length);
+            return d;
+        }
+
+        static Func<long, int, byte[]> Reader(byte[] d) => (lba, n) => { var b = new byte[n * 512]; Array.Copy(d, lba * 512, b, 0, b.Length); return b; };
+
+        static void CloneGpt()
+        {
+            Check(DiskTable.Crc32(System.Text.Encoding.ASCII.GetBytes("123456789"), 0, 9) == 0xCBF43926, "CRC32 de référence");
+            var t = WindowsDisk(20);
+            long sectors = 1000 * Mib;
+            var d = Disk(t, sectors);
+            var r = DiskTable.Read(Reader(d), 512, sectors);
+            Check(r.IsGpt && r.Entries.Count == 4 && r.DiskId == t.DiskId, "relecture de la table");
+            Check(r.Entries[2].Id == t.Entries[2].Id && r.Entries[2].Start == t.Entries[2].Start && r.Entries[2].End == t.Entries[2].End, "partition identique");
+            // Table principale abîmée : la copie de secours sert
+            d[512 + 60] ^= 0xFF;
+            Check(DiskTable.Read(Reader(d), 512, sectors).Entries.Count == 4, "copie de secours");
+            d[(sectors - 1) * 512 + 60] ^= 0xFF;
+            bool refused = false;
+            try { DiskTable.Read(Reader(d), 512, sectors); } catch (InvalidOperationException) { refused = true; }
+            Check(refused, "deux tables abîmées : refusé");
+            refused = false;
+            try { DiskTable.Read(Reader(new byte[1024 * 512]), 512, 1024); } catch (InvalidOperationException) { refused = true; }
+            Check(refused, "disque vierge : refusé");
+        }
+
+        static void NoOverlap(ClonePlan p, long last, string name)
+        {
+            long end = 0;
+            foreach (var m in p.Moves.OrderBy(x => x.To.Start))
+            {
+                Check(m.To.Start > end, name + " : pas de chevauchement");
+                Check(m.To.Start % Mib == 0, name + " : aligné sur 1 Mio");
+                Check(m.To.Sectors >= m.From.Sectors, name + " : aucune partition rétrécie");
+                end = m.To.End;
+            }
+            Check(end <= last, name + " : tient sur le disque");
+        }
+
+        static void ClonePlans()
+        {
+            // Même taille : rien ne bouge
+            var t = WindowsDisk(20000);
+            long size = 20817 * Mib + 40;
+            var p = ClonePlan.Make(t, size, 2, true);
+            Check(p.Problem == null && p.Moves.All(m => !m.Shifted && !m.Grows), "même taille : identique");
+
+            // Disque plus grand : C: grandit, la récupération va au bout
+            long big = 60000 * Mib;
+            p = ClonePlan.Make(t, big, 2, true);
+            NoOverlap(p, t.LastUsable(big), "plus grand");
+            Check(p.Moves[2].Grows && !p.Moves[2].Shifted, "C: agrandi sur place");
+            Check(p.Moves[3].Shifted && !p.Moves[3].Grows, "récupération déplacée sans changer de taille");
+            Check(t.LastUsable(big) - p.Moves[3].To.End < 2 * Mib, "tout l'espace est utilisé");
+            p = ClonePlan.Make(t, big, 2, false);
+            Check(p.Moves.All(m => !m.Shifted && !m.Grows), "sans agrandir : identique");
+
+            // Disque plus petit, C: déjà réduit (trou avant la récupération) : on resserre
+            t = WindowsDisk(20000, 30000);
+            long small = 25000 * Mib;
+            p = ClonePlan.Make(t, small, 2, true);
+            Check(p.Problem == null, "plus petit : possible");
+            NoOverlap(p, t.LastUsable(small), "plus petit");
+            Check(p.Moves[2].Grows, "C: reprend la place qui reste");
+
+            // Trop petit : combien il manque
+            p = ClonePlan.Make(t, 15000 * Mib, 2, true);
+            Check(p.Problem != null && p.MissingBytes > 5000L * 1024 * 1024 && p.MissingBytes < 7000L * 1024 * 1024, "trop petit : " + p.MissingBytes / 1048576 + " Mio manquants");
+
+            // Nouveaux identifiants (disque de données) ou les mêmes (disque Windows)
+            p = ClonePlan.Make(t, small, 2, false);
+            var same = p.Result(t, false, Guid.NewGuid);
+            Check(same.DiskId == t.DiskId && same.Entries[2].Id == t.Entries[2].Id, "identifiants gardés");
+            var other = p.Result(t, true, Guid.NewGuid);
+            Check(other.DiskId != t.DiskId && other.Entries[2].Id != t.Entries[2].Id && other.Entries[2].Type == t.Entries[2].Type, "nouveaux identifiants");
+            // La table écrite sur le petit disque se relit
+            var r = DiskTable.Read(Reader(Disk(other, 60 * Mib)), 512, 60 * Mib);
+            Check(r.Entries.Count == 4 && r.DiskId == other.DiskId, "table du nouveau disque relue");
+        }
+
+        static void CloneMbr()
+        {
+            var t = new DiskTable { Mbr = new byte[512] };
+            t.Mbr[510] = 0x55; t.Mbr[511] = 0xAA; t.Mbr[0] = 0x33; t.Mbr[440] = 0x12;
+            t.Entries.Add(new DiskTable.Entry { Slot = 0, MbrType = 7, Active = true, Start = Mib, End = 101 * Mib - 1 });
+            t.Entries.Add(new DiskTable.Entry { Slot = 1, MbrType = 7, Start = 101 * Mib, End = 1000 * Mib - 1 });
+            var r = DiskTable.Read(Reader(Disk(t, 1100 * Mib)), 512, 1100 * Mib);
+            Check(!r.IsGpt && r.Entries.Count == 2 && r.Entries[0].Active && !r.Entries[1].Active, "table MBR relue");
+            Check(r.Mbr[0] == 0x33 && r.Mbr[440] == 0x12, "programme de démarrage et signature gardés");
+            var p = ClonePlan.Make(t, 3000 * Mib, 1, true);
+            Check(p.Moves[1].Grows && !p.Moves[1].Shifted, "dernière partition agrandie");
+            p = ClonePlan.Make(t, 3000 * Mib, 0, true);
+            Check(!p.Grows, "MBR : une partition du milieu n'est pas agrandie");
+            p = ClonePlan.Make(t, 500 * Mib, 1, true);
+            Check(p.Problem != null, "MBR : disque trop petit refusé (rien n'est déplacé)");
+            // Au-delà de 2 To, un disque MBR ne sait plus compter
+            p = ClonePlan.Make(t, 6_000_000_000L, 1, true);
+            Check(p.Moves[1].To.End < 0xFFFFFFFFL, "MBR : limité à 2 To");
+        }
+
+        static void CloneExtents()
+        {
+            const int C = 4096;
+            // 32 clusters : 0-7 occupés, 8-15 libres, 16 occupé, 17-31 libres
+            var e = UsedMap.Extents(new byte[] { 0xFF, 0, 0x01, 0 }, 32, C, 33 * C, 0);
+            Check(e.Count == 3 && e[0] == (0, 8 * C) && e[1] == (16 * C, C) && e[2] == (32 * C, C), "zones exactes, fin comprise");
+            e = UsedMap.Extents(new byte[] { 0xFF, 0, 0x01, 0 }, 32, C, 32 * C, 1 << 20);
+            Check(e.Count == 1 && e[0] == (0, 17 * C), "petits trous réunis");
+            e = UsedMap.Extents(new byte[] { 0, 0 }, 10, C, 10 * C, 0);
+            Check(e.Count == 0, "partition vide");
+            // Comparaison avec un calcul naïf sur des cartes au hasard
+            var rnd = new Random(42);
+            for (int n = 0; n < 200; n++)
+            {
+                int clusters = rnd.Next(1, 400);
+                var bits = new byte[(clusters + 7) / 8];
+                for (int i = 0; i < clusters; i++) if (rnd.Next(3) == 0) bits[i >> 3] |= (byte)(1 << (i & 7));
+                var covered = new bool[clusters];
+                foreach (var (o, l) in UsedMap.Extents(bits, clusters, C, (long)clusters * C, rnd.Next(4) * C))
+                    for (long k = o / C; k < (o + l) / C; k++) covered[k] = true;
+                for (int i = 0; i < clusters; i++)
+                    if ((bits[i >> 3] >> (i & 7) & 1) != 0 && !covered[i]) { Check(false, "cluster occupé oublié (essai " + n + ")"); return; }
+            }
+            Check(true, "aucun cluster occupé oublié");
+            var boot = new byte[512];
+            System.Text.Encoding.ASCII.GetBytes("NTFS    ").CopyTo(boot, 3);
+            BitConverter.GetBytes((ushort)512).CopyTo(boot, 0x0B); boot[0x0D] = 8; BitConverter.GetBytes(204799L).CopyTo(boot, 0x28);
+            Check(UsedMap.Ntfs(boot) == (4096, 25599), "NTFS : taille et nombre de clusters");
+            boot[0x0D] = 0xF4;   // 2^12 secteurs : clusters de 2 Mo
+            Check(UsedMap.Ntfs(boot)?.clusterSize == 2 * 1024 * 1024, "NTFS : gros clusters");
+            System.Text.Encoding.ASCII.GetBytes("-FVE-FS-").CopyTo(boot, 3);
+            Check(UsedMap.Ntfs(boot) == null, "BitLocker : copie complète");
         }
 
         static void Search()

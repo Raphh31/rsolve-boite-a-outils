@@ -26,6 +26,8 @@ namespace Rsolve
             {
                 f.StartPosition = FormStartPosition.Manual;
                 f.Location = new Point(0, 0);
+                f.FreeSize = new Size(5000, 5000);
+                f.Size = Scaling.Px(new Size(1240, 840));
                 f.Show();
                 Pump(1500);
                 foreach (var title in f.Titles.ToList())

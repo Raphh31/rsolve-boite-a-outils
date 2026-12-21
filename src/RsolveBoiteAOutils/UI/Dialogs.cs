@@ -116,7 +116,7 @@ namespace Rsolve.UI
                 body.Controls.Add(Ui.Label(message, Theme.Body, Theme.Text, true));
                 var flow = new FlowLayoutPanel { AutoSize = true, BackColor = Color.Transparent, WrapContents = true, MaximumSize = new Size(470, 0), Margin = new Padding(0, 6, 0, 6) };
                 var boxes = items.Select(i => Ui.Check(i.label, i.on)).ToArray();
-                foreach (var b in boxes) { b.AutoSize = false; b.Size = new Size(225, 26); flow.Controls.Add(b); }
+                foreach (var b in boxes) { b.AutoSize = false; b.Size = new Size(items.Any(i => i.label.Length > 26) ? 460 : 225, 26); flow.Controls.Add(b); }
                 body.Controls.Add(flow);
                 return f.ShowDialog(owner) == DialogResult.OK ? boxes.Select(b => b.Checked).ToArray() : null;
             }

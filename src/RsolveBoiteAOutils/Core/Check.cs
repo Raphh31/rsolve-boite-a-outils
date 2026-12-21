@@ -29,7 +29,7 @@ namespace Rsolve.Core
         /// </summary>
         public static (string label, string module, string card)? FixFor(Check c, bool winpe)
         {
-            if (c == null || c.Level == HealthLevel.Good) return null;
+            if (c == null || Severity(c.Level) < 2) return null;
             var a = c.Area;
             if (a == "Disque") return ("Voir le disque", "Disques", null);
             if (a == "Disque de Windows") return ("Cloner vers un SSD", "Image et clonage", "Cloner un disque entier");

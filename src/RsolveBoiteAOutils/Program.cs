@@ -26,6 +26,14 @@ namespace Rsolve
                 Environment.Exit(failed);
                 return failed;
             }
+            // Essais de clonage et de partitions sur des disques virtuels créés exprès (GitHub)
+            var vhd = Array.FindIndex(args ?? new string[0], a => string.Equals(a, "--autotest-disques", StringComparison.OrdinalIgnoreCase));
+            if (vhd >= 0 && vhd + 1 < args.Length)
+            {
+                var failed = SelfTest.RunDisks(args[vhd + 1]);
+                Environment.Exit(failed);
+                return failed;
+            }
             // Images de chaque écran (relecture de l'interface, README) : lectures seulement
             var shots = Array.FindIndex(args ?? new string[0], a => string.Equals(a, "--captures", StringComparison.OrdinalIgnoreCase));
             if (shots >= 0)

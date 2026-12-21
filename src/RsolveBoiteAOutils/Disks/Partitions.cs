@@ -188,6 +188,27 @@ namespace Rsolve.Disks
             }
         }
 
+        /// <summary>Vrai si une partition du disque contient un Windows (dans WinPE, il n'est ni « boot » ni « system »).</summary>
+        public static bool HasWindows(DiskLayout d)
+            => d.HoldsWindows || d.Parts.Any(p => p.Letter != '\0' && File.Exists(p.Letter + @":\Windows\System32\config\SYSTEM"));
+
+        /// <summary>
+        /// Windows éteint avec le « démarrage rapide » ou en veille prolongée : hiberfil.sys commence par « HIBR ». Son système
+        /// de fichiers est figé, le modifier (réduire, agrandir, réparer) peut l'abîmer.
+        /// </summary>
+        public static bool IsHibernated(string root)
+        {
+            try
+            {
+                using (var f = new FileStream(root.TrimEnd('\\') + @"\hiberfil.sys", FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
+                {
+                    var b = new byte[4];
+                    return f.Read(b, 0, 4) == 4 && Encoding.ASCII.GetString(b).ToUpperInvariant() == "HIBR";
+                }
+            }
+            catch { return false; }
+        }
+
         /// <summary>
         /// Avertissement à ajouter avant d'effacer un lecteur qui contient un Windows ou des profils d'utilisateurs.
         /// Depuis WinPE, le Windows du client n'est ni « boot » ni « system » : rien d'autre ne le signale.
