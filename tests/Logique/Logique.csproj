@@ -31,6 +31,7 @@
     <Compile Include="..\..\src\RsolveBoiteAOutils\Pilotes\DeviceRules.cs" Link="Src\DeviceRules.cs" />
     <Compile Include="..\..\src\RsolveBoiteAOutils\Disks\DiskModels.cs" Link="Src\DiskModels.cs" />
     <Compile Include="..\..\src\RsolveBoiteAOutils\Disks\DiskHistory.cs" Link="Src\DiskHistory.cs" />
+    <Compile Include="..\..\src\RsolveBoiteAOutils\Disks\UsbDock.cs" Link="Src\UsbDock.cs" />
     <Compile Include="..\..\src\RsolveBoiteAOutils\Disks\SurfaceRules.cs" Link="Src\SurfaceRules.cs" />
     <Compile Include="..\..\src\RsolveBoiteAOutils\Disks\DiskTables.cs" Link="Src\DiskTables.cs" />
     <Compile Include="..\..\src\RsolveBoiteAOutils\Disks\Smart.cs" Link="Src\Smart.cs" />

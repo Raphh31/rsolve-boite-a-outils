@@ -50,17 +50,26 @@ namespace Rsolve.Disks
         // ---------- SATA / ATA ----------
 
         /// <summary>Lit les attributs SMART (et leurs seuils) d'un disque SATA.</summary>
-        public static List<SmartAttribute> ReadAta(int diskNumber, out string error)
+        public static List<SmartAttribute> ReadAta(int diskNumber, bool usb, out UsbDock.Identity behindDock, out string error)
         {
             error = null;
+            behindDock = null;
             try
             {
                 using (var h = Native.OpenDisk(diskNumber))
                 {
+                    if (usb)
+                    {
+                        if (UsbDock.IsRemovableMedia(h)) { error = "Une clé USB ou une carte mémoire ne donne pas d'informations de santé"; return null; }
+                        behindDock = UsbDock.Identify(h);
+                        var smart = UsbDock.ReadSmart(h, 0xD0);
+                        if (smart != null) return Parse(smart, UsbDock.ReadSmart(h, 0xD1));
+                    }
                     var values = SmartRcv(h, 0xD0) ?? AtaPassThrough(h, 0xD0);
                     if (values == null)
                     {
-                        error = "Le contrôleur ne transmet pas les données SMART (boîtier USB, RAID ou pilote fabricant)";
+                        error = usb ? "Ce boîtier USB ne laisse pas passer les données de santé. Essaie un autre dock, ou branche le disque en SATA dans un PC"
+                                    : "Le contrôleur ne transmet pas les données SMART (RAID ou pilote fabricant)";
                         return null;
                     }
                     var thresholds = SmartRcv(h, 0xD1) ?? AtaPassThrough(h, 0xD1);

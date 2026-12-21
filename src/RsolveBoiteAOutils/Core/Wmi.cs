@@ -10,7 +10,8 @@ namespace Rsolve.Core
     {
         public static List<ManagementBaseObject> Query(string query, string scope = @"root\cimv2")
         {
-            using (var searcher = new ManagementObjectSearcher(scope, query))
+            // Délai maximum : sur un PC dont le service WMI est abîmé (le genre de PC qu'on dépanne), une question peut rester sans réponse
+            using (var searcher = new ManagementObjectSearcher(scope, query, new EnumerationOptions { Timeout = TimeSpan.FromSeconds(90) }))
                 return searcher.Get().Cast<ManagementBaseObject>().ToList();
         }
 

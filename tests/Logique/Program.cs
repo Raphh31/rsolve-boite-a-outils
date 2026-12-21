@@ -36,6 +36,7 @@ namespace Rsolve.Tests
             Run("Santé des disques", Health);
             Run("Test de vitesse : avis", Speed);
             Run("Test de surface : conclusion", Surface);
+            Run("Disque derrière un dock USB", Dock);
             Run("Règles de sécurité", Safety);
             Run("Fiches clients", Clients);
             Run("Bilans : comparaison avant / après", Compare);
@@ -545,6 +546,23 @@ namespace Rsolve.Tests
             Check(SurfaceRules.Verdict(new int[6], 0, 1000, false).level == HealthLevel.Unknown, "rien lu : pas de conclusion");
             Check(SurfaceRules.StateOf(false, 1) == 5 && SurfaceRules.StateOf(true, 10) == 1 && SurfaceRules.StateOf(true, 200) == 3 && SurfaceRules.StateOf(true, 900) == 4, "états d'un bloc");
             Check(SurfaceRules.IsGone(1167) && SurfaceRules.IsGone(21) && !SurfaceRules.IsGone(23) && !SurfaceRules.IsGone(1117) && !SurfaceRules.IsGone(0), "débranché (1167) n'est pas illisible (23, 1117)");
+        }
+
+        static void Dock()
+        {
+            Check(BitConverter.ToString(UsbDock.Cdb(0xB0, 0xD0, false)) == "A1-08-0E-D0-01-00-4F-C2-A0-B0-00-00", "SMART par la commande 12 octets");
+            Check(BitConverter.ToString(UsbDock.Cdb(0xB0, 0xD0, true)) == "85-08-0E-00-D0-00-01-00-00-00-4F-00-C2-A0-B0-00", "SMART par la commande 16 octets");
+            Check(BitConverter.ToString(UsbDock.Cdb(0xEC, 0, false)) == "A1-08-0E-00-01-00-00-00-A0-EC-00-00", "identité du disque");
+            var smart = new byte[512]; smart[0] = 16; smart[2] = 5; smart[5] = 100;
+            Check(!UsbDock.IsValidSmart(smart) && !UsbDock.IsValidSmart(new byte[512]) && !UsbDock.IsValidSmart(null), "réponse fausse ou vide refusée");
+            smart[511] = (byte)(256 - 121);
+            Check(UsbDock.IsValidSmart(smart), "somme de contrôle juste acceptée");
+            var id = new byte[512];
+            void Put(int word, int words, string t) { t = t.PadRight(words * 2); for (int i = 0; i < words * 2; i++) id[word * 2 + (i ^ 1)] = (byte)t[i]; }
+            Put(27, 20, "Samsung SSD 870 EVO 1TB"); Put(10, 10, "S6PTNM0T123456"); Put(23, 4, "SVT02B6Q"); id[434] = 1;
+            var real = UsbDock.ParseIdentify(id);
+            Check(real.Model == "Samsung SSD 870 EVO 1TB" && real.Serial == "S6PTNM0T123456" && real.Firmware == "SVT02B6Q" && real.Rotation == 1, "vrai disque lu : " + real.Model);
+            Check(UsbDock.ParseIdentify(new byte[512]) == null, "identité vide refusée");
         }
 
         static void Safety()

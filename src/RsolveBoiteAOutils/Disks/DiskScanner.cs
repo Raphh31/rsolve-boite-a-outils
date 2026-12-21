@@ -123,11 +123,21 @@ namespace Rsolve.Disks
                 return;
             }
 
-            d.Attributes = SmartReader.ReadAta(d.Number, out err);
+            d.Attributes = SmartReader.ReadAta(d.Number, d.Bus == "USB", out var real, out err);
             d.SmartError = err;
+            if (real != null)
+            {
+                // Derrière un dock : le vrai disque, pas le nom du dock
+                d.Model = real.Model;
+                if (real.Serial.Length > 0) d.Serial = real.Serial;
+                if (real.Firmware.Length > 0) d.Firmware = real.Firmware;
+                d.IsSsd = real.Rotation == 1 || d.IsSsd && real.Rotation == 0;
+                d.IsHdd = real.Rotation > 1 || d.IsHdd && real.Rotation == 0;
+                d.Kind = KindName(d);
+            }
             if (d.Attributes == null) return;
 
-            var a = d.Attributes.ToDictionary(x => x.Id, x => x);
+            var a = d.Attributes.GroupBy(x => x.Id).ToDictionary(g => g.Key, g => g.First());
             long? Raw(byte id, int bytes = 6)
             {
                 if (!a.TryGetValue(id, out var x)) return null;
