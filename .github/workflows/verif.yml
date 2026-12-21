@@ -47,7 +47,9 @@ jobs:
           retention-days: 7
 
       # Clonage et réparation du démarrage essayés pour de vrai, sur des disques virtuels créés puis supprimés
+      # (« [sans-disques] » pour les sauter quand on met au point autre chose sur une branche)
       - name: Essais sur disques virtuels
+        if: ${{ !contains(github.event.head_commit.message, '[sans-disques]') }}
         timeout-minutes: 25
         shell: pwsh
         run: |

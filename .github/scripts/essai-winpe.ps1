@@ -10,9 +10,9 @@ $tmp = $env:RUNNER_TEMP
 $photos = Join-Path $tmp 'captures-vm'
 New-Item -ItemType Directory -Force $photos | Out-Null
 
-function Diskpart([string[]]$lignes) {
+function Dp([string[]]$lignes) {
     $f = Join-Path $tmp 'dp.txt'; Set-Content $f $lignes -Encoding ascii
-    $s = diskpart /s $f; if ($LASTEXITCODE -ne 0) { Write-Host ($s -join "`n"); throw "diskpart : code $LASTEXITCODE" }
+    $s = diskpart.exe /s $f; if ($LASTEXITCODE -ne 0) { Write-Host ($s -join "`n"); throw "diskpart : code $LASTEXITCODE" }
 }
 
 # --- QEMU ---
@@ -23,7 +23,7 @@ if (-not (Test-Path "$qemu\qemu-system-x86_64.exe")) { throw 'QEMU absent' }
 
 # --- Faux PC client : disque GPT avec partition de démarrage et un « Windows » (registre et fichiers de la machine de test) ---
 $pc = Join-Path $tmp 'client.vhdx'
-Diskpart @("create vdisk file=`"$pc`" maximum=4096 type=expandable", "select vdisk file=`"$pc`"", 'attach vdisk', 'convert gpt',
+Dp @("create vdisk file=`"$pc`" maximum=4096 type=expandable", "select vdisk file=`"$pc`"", 'attach vdisk', 'convert gpt',
     'create partition efi size=100', 'format quick fs=fat32 label=SYSTEM', 'create partition msr size=16',
     'create partition primary', 'format quick fs=ntfs label=Windows', 'assign letter=W')
 New-Item -ItemType Directory -Force W:\Windows\System32\config, W:\Windows\System32\drivers, W:\Windows\SysWOW64, 'W:\Program Files', W:\Users\Client\Desktop, W:\Users\Client\Documents, W:\Users\Client\Pictures | Out-Null
@@ -31,10 +31,10 @@ foreach ($r in 'SYSTEM', 'SOFTWARE') { reg save "HKLM\$r" "W:\Windows\System32\c
 Copy-Item C:\Windows\System32\ntoskrnl.exe, C:\Windows\System32\kernel32.dll W:\Windows\System32\
 Copy-Item C:\Windows\explorer.exe W:\Windows\
 Set-Content W:\Users\Client\Desktop\lettre.txt 'Bonjour' ; Set-Content W:\Users\Client\Documents\facture.txt '42'
-Diskpart @("select vdisk file=`"$pc`"", 'detach vdisk')
+Dp @("select vdisk file=`"$pc`"", 'detach vdisk')
 
-function Detacher { Diskpart @("select vdisk file=`"$Vhd`"", 'detach vdisk') }
-function Attacher { Diskpart @("select vdisk file=`"$Vhd`"", 'attach vdisk'); Start-Sleep 5 }
+function Detacher { Dp @("select vdisk file=`"$Vhd`"", 'detach vdisk') }
+function Attacher { Dp @("select vdisk file=`"$Vhd`"", 'attach vdisk'); Start-Sleep 5 }
 function Lettre($nom) { for ($i = 0; $i -lt 30; $i++) { $l = (Get-Volume | Where-Object FileSystemLabel -eq $nom | Select-Object -First 1).DriveLetter; if ($l) { return "$($l):" }; Start-Sleep 1 }; throw "volume $nom introuvable" }
 
 # --- Machine virtuelle ---
