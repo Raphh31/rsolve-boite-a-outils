@@ -48,10 +48,10 @@ namespace Rsolve.Disks
             BackColor = Theme.Bg;
             ForeColor = Theme.Text;
             Font = Theme.Body;
-            AutoScaleMode = AutoScaleMode.Dpi;
+            AutoScaleMode = AutoScaleMode.None;
             StartPosition = FormStartPosition.CenterParent;
-            Size = new Size(980, 700);
-            MinimumSize = new Size(760, 560);
+            Size = Scaling.Window(980, 700);
+            MinimumSize = Scaling.Window(760, 560);
 
             var page = new ScrollPage();
             page.Add(Ui.Label("Test de surface", Theme.H1));

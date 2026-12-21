@@ -108,6 +108,33 @@ namespace Rsolve
                     }
                 }, ui: true);
             }
+            Test("Recherche : chaque action mène à un écran et une carte qui existent", () =>
+            {
+                using (var f = new MainForm())
+                {
+                    var missing = new List<string>();
+                    foreach (var a in ActionIndex.All)
+                    {
+                        if (!f.Titles.Contains(a.Module)) { if (a.Module != "Outils WinPE" && a.Module != "Clé WinPE") missing.Add(a.Label + " → " + a.Module); continue; }
+                        if (a.Card == null) continue;
+                        using (var v = f.CreateModule(a.Module))
+                            if (ModuleView.FindCard(v, a.Card) == null) missing.Add(a.Label + " → " + a.Module + " > " + a.Card);
+                    }
+                    if (missing.Count > 0) throw new Exception(string.Join(" ; ", missing));
+                    return ActionIndex.All.Count + " action(s)";
+                }
+            }, 120, ui: true);
+            Test("Ouverture sans droits administrateur (via le Bureau)", () =>
+            {
+                var flag = Path.Combine(Env.DataDir("Config"), "essai-bureau.txt");
+                try { File.Delete(flag); } catch { }
+                var viaDesktop = Shell.OpenAsUser(Runner.Sys("cmd.exe"), "/c echo ok>\"" + flag + "\"");
+                for (int i = 0; i < 40 && !File.Exists(flag); i++) System.Threading.Thread.Sleep(250);
+                var ok = File.Exists(flag);
+                try { File.Delete(flag); } catch { }
+                if (!ok) throw new Exception("rien n'a été lancé (via le Bureau : " + viaDesktop + ")");
+                return viaDesktop ? "par l'Explorateur" : "directement (pas de Bureau sur cette machine)";
+            });
             Test("Boîte de message sombre", () =>
             {
                 var t = typeof(DarkMessageBox).GetNestedTypes(BindingFlags.NonPublic).First(x => typeof(Form).IsAssignableFrom(x));

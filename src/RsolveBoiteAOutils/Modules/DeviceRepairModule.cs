@@ -42,7 +42,7 @@ namespace Rsolve.Modules
         readonly RButton _repair = new RButton("Réparer", true);
         readonly RButton _refresh = new RButton("Actualiser");
         readonly RButton _devmgmt = new RButton("Gestionnaire de périphériques");
-        readonly TextBox _console = Ui.Console();
+        readonly LogBox _console = Ui.Console();
         readonly Card _more;
         DeviceKind _kind = DeviceKind.Son;
         bool _busy;
@@ -95,7 +95,7 @@ namespace Rsolve.Modules
 
             _repair.Click += async (s, e) => await RepairAsync();
             _refresh.Click += async (s, e) => await DiagnoseAsync();
-            _devmgmt.Click += (s, e) => Runner.Open(Runner.Sys("devmgmt.msc"));
+            _devmgmt.Click += (s, e) => Runner.Tool(Runner.Sys("devmgmt.msc"));
         }
 
         public override void OnFirstShow()
@@ -113,7 +113,7 @@ namespace Rsolve.Modules
             _ = DiagnoseAsync();
         }
 
-        void Log(string s) => Safe(() => _console.AppendText(s + Environment.NewLine));
+        void Log(string s) => _console.Line(s);
 
         async Task DiagnoseAsync()
         {
@@ -122,8 +122,8 @@ namespace Rsolve.Modules
             SetButtons(false);
             _headline.Text = "Recherche du matériel…";
             _headline.ForeColor = Theme.Muted;
-            _findings.Controls.Clear();
-            _devices.Controls.Clear();
+            Ui.Empty(_findings);
+            Ui.Empty(_devices);
             var kind = _kind;
             try
             {
@@ -145,8 +145,8 @@ namespace Rsolve.Modules
         {
             _findings.SuspendLayout();
             _devices.SuspendLayout();
-            _findings.Controls.Clear();
-            _devices.Controls.Clear();
+            Ui.Empty(_findings);
+            Ui.Empty(_devices);
             _headline.Text = dg.Ok ? DeviceRules.Label(dg.Kind) + " : tout fonctionne" : DeviceRules.Label(dg.Kind) + " : problème trouvé";
             _headline.ForeColor = dg.Ok ? Theme.Success : Theme.Warning;
             foreach (var f in dg.Findings)

@@ -17,7 +17,7 @@ namespace Rsolve.Modules
         readonly Card _info = new Card("Ce PC");
         readonly Card _license = new Card("Licence Windows");
         readonly Card _battery = new Card("Batterie");
-        readonly TextBox _avConsole = Ui.Console();
+        readonly LogBox _avConsole = Ui.Console();
         string _key = "";
 
         public override string Title => "Système";
@@ -34,7 +34,7 @@ namespace Rsolve.Modules
             var mem = new Card("Test de la mémoire (RAM)",
                 "Lance l'outil de diagnostic mémoire de Windows. Le PC redémarre et teste la RAM pendant 10 à 20 minutes, le résultat s'affiche à la session suivante.");
             var memBtn = new RButton("Planifier le test");
-            memBtn.Click += (s, e) => Runner.Open(Runner.Sys("mdsched.exe"));
+            memBtn.Click += (s, e) => Runner.Tool(Runner.Sys("mdsched.exe"));
             mem.Controls.Add(Ui.Row(memBtn));
             if (!Env.IsWinPE) _page.Add(mem);
 
@@ -230,10 +230,10 @@ namespace Rsolve.Modules
         async Task Defender(string args, RButton button)
         {
             var exe = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "Windows Defender", "MpCmdRun.exe");
-            if (!File.Exists(exe)) { _avConsole.AppendText("Microsoft Defender introuvable (autre antivirus installé ?)." + Environment.NewLine); return; }
+            if (!File.Exists(exe)) { _avConsole.Line("Microsoft Defender introuvable (autre antivirus installé ?)."); return; }
             button.Enabled = false;
-            _avConsole.AppendText("> MpCmdRun " + args + Environment.NewLine);
-            var code = await Runner.RunAsync(exe, args, l => Safe(() => _avConsole.AppendText(l + Environment.NewLine)));
+            _avConsole.Line("> MpCmdRun " + args);
+            var code = await Runner.RunAsync(exe, args, l => _avConsole.Line(l));
             Safe(() =>
             {
                 _avConsole.AppendText(code == 0 ? "Terminé, rien de détecté." + Environment.NewLine

@@ -55,7 +55,7 @@ namespace Rsolve.Modules
             _refresh.Enabled = false;
             _report.Enabled = false;
             _status.Text = "Lecture des données SMART…";
-            _list.Controls.Clear();
+            Ui.Empty(_list);
             _detail.Clear();
             try
             {
@@ -99,7 +99,7 @@ namespace Rsolve.Modules
             // En-tête : jauge + identité + chiffres clés
             var header = new Card();
             var top = new TableLayoutPanel { ColumnCount = 2, AutoSize = true, BackColor = Color.Transparent, Margin = new Padding(0) };
-            top.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 160));
+            top.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, Scaling.Px(160)));
             top.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
             var gauge = new HealthGauge { Size = new Size(140, 140), Margin = new Padding(0, 4, 16, 4) };
             gauge.Set(d.Health, d.LevelText, color, d.Level == HealthLevel.Unknown && !d.HasSmart);

@@ -20,7 +20,7 @@ namespace Rsolve.Modules
         readonly Card _actions = new Card("Partition sélectionnée");
         readonly Label _selLabel = Ui.Label("Clique sur une partition ou un espace libre.", Theme.Body, Theme.Muted);
         readonly FlowLayoutPanel _buttons = new FlowLayoutPanel { AutoSize = true, BackColor = Color.Transparent, WrapContents = true };
-        readonly TextBox _console = Ui.Console();
+        readonly LogBox _console = Ui.Console();
         List<DiskLayout> _disks = new List<DiskLayout>();
         DiskLayout _selDisk;
         PartInfo _sel;
@@ -49,16 +49,16 @@ namespace Rsolve.Modules
 
         async Task LoadAsync()
         {
-            _maps.Controls.Clear();
+            Ui.Empty(_maps);
             _maps.Controls.Add(Ui.Muted("Lecture des disques…"));
             try { _disks = await Task.Run(() => PartitionService.Read()); }
             catch (Exception ex)
             {
-                _maps.Controls.Clear();
+                Ui.Empty(_maps);
                 _maps.Controls.Add(Ui.Label("Lecture impossible : " + ex.Message + (Env.IsWinPE ? " (ajoute le composant WinPE-StorageWMI)" : ""), Theme.Body, Theme.Danger, true));
                 return;
             }
-            _maps.Controls.Clear();
+            Ui.Empty(_maps);
             foreach (var d in _disks)
             {
                 var card = new Card();
@@ -89,7 +89,7 @@ namespace Rsolve.Modules
 
         void RefreshButtons()
         {
-            _buttons.Controls.Clear();
+            Ui.Empty(_buttons);
             if (_sel == null)
             {
                 _selLabel.Text = "Clique sur une partition ou un espace libre.";
@@ -140,7 +140,7 @@ namespace Rsolve.Modules
             _buttons.Controls.Add(b);
         }
 
-        void Log(string s) => Safe(() => _console.AppendText(s + Environment.NewLine));
+        void Log(string s) => _console.Line(s);
 
         async Task RunDiskpart(string what, params string[] lines)
         {
@@ -339,7 +339,7 @@ namespace Rsolve.Modules
             {
                 var g = e.Graphics;
                 g.SmoothingMode = SmoothingMode.AntiAlias;
-                g.Clear(Parent?.BackColor ?? Theme.Surface);
+                g.Clear(Theme.Behind(this));
                 _hits.Clear();
                 var parts = _disk.Parts;
                 if (parts.Count == 0)
@@ -349,7 +349,7 @@ namespace Rsolve.Modules
                     return;
                 }
 
-                const int minW = 64, gap = 4;
+                int minW = Scaling.Px(64), gap = Scaling.Px(4);
                 int avail = Width - gap * (parts.Count - 1) - 1;
                 double total = parts.Sum(p => (double)p.Size);
                 var widths = parts.Select(p => Math.Max(minW, (int)(avail * p.Size / total))).ToArray();
@@ -380,14 +380,14 @@ namespace Rsolve.Modules
                     if (!p.IsUnallocated && p.Free >= 0 && p.Size > 0)
                     {
                         var used = 1.0 - (double)p.Free / p.Size;
-                        var bar = new Rectangle(r.X + 6, r.Bottom - 10, (int)((r.Width - 12) * used), 4);
+                        var bar = new Rectangle(r.X + Scaling.Px(6), r.Bottom - Scaling.Px(10), (int)((r.Width - Scaling.Px(12)) * used), Scaling.Px(4));
                         using (var b = new SolidBrush(used > 0.9 ? Theme.Danger : Theme.Accent)) g.FillRectangle(b, bar);
                     }
-                    var text = new Rectangle(r.X + 6, r.Y + 6, r.Width - 12, r.Height - 18);
-                    TextRenderer.DrawText(g, p.Title, Theme.Bold, new Rectangle(text.X, text.Y, text.Width, 20), p.IsUnallocated ? Theme.Muted : Theme.Text,
+                    var text = new Rectangle(r.X + Scaling.Px(6), r.Y + Scaling.Px(6), r.Width - Scaling.Px(12), r.Height - Scaling.Px(18));
+                    TextRenderer.DrawText(g, p.Title, Theme.Bold, new Rectangle(text.X, text.Y, text.Width, Scaling.Px(20)), p.IsUnallocated ? Theme.Muted : Theme.Text,
                         TextFormatFlags.EndEllipsis);
                     TextRenderer.DrawText(g, Fmt.Size(p.Size) + (string.IsNullOrEmpty(p.FileSystem) ? "" : " · " + p.FileSystem), Theme.Small,
-                        new Rectangle(text.X, text.Y + 20, text.Width, 18), Theme.Muted, TextFormatFlags.EndEllipsis);
+                        new Rectangle(text.X, text.Y + Scaling.Px(20), text.Width, Scaling.Px(18)), Theme.Muted, TextFormatFlags.EndEllipsis);
                     x += widths[i] + gap;
                 }
             }

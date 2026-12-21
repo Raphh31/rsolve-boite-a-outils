@@ -25,7 +25,7 @@ namespace Rsolve.Modules
         readonly RButton _install = new RButton("Installer la sélection");
         readonly DataGridView _grid = Ui.Grid();
         readonly VStack _checks = new VStack { BackColor = Theme.Bg };
-        readonly TextBox _log = Ui.Console();
+        readonly LogBox _log = Ui.Console();
         List<DriverUpdateItem> _updates = new List<DriverUpdateItem>();
         List<InstalledDriver> _installed = new List<InstalledDriver>();
         readonly RButton _showIgnored = new RButton("Réafficher les ignorés");
@@ -285,7 +285,7 @@ namespace Rsolve.Modules
             finally { _busyBar.Visible = false; }
         }
 
-        void Log(string s) => Safe(() => _log.AppendText(DateTime.Now.ToString("HH:mm:ss") + "  " + s + Environment.NewLine));
+        void Log(string s) => _log.Line(DateTime.Now.ToString("HH:mm:ss") + "  " + s);
 
         void Status(string t, string d) => Safe(() =>
         {
@@ -299,7 +299,7 @@ namespace Rsolve.Modules
             _analyse.Enabled = _install.Enabled = false;
             _busyBar.Visible = true;
             _grid.Rows.Clear();
-            _checks.Controls.Clear();
+            Ui.Empty(_checks);
             try
             {
                 var r = await Task.Run(() => _engine.Analyse(Status, Log));

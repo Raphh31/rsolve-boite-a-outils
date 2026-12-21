@@ -38,7 +38,7 @@ namespace Rsolve.Modules
         readonly CheckBox _others = Ui.Check("Autres dossiers trouvés hors des emplacements habituels (liste après « Calculer la taille »)", false);
         readonly Label _oneDriveNote = Ui.Label("", Theme.Body, Theme.Warning, true);
         readonly TextBox _dest = Ui.Input();
-        readonly TextBox _console = Ui.Console();
+        readonly LogBox _console = Ui.Console();
         readonly Label _sizes = Ui.Muted("");
         readonly RButton _go = new RButton("Lancer la sauvegarde", true);
         readonly TextBox _restoreFrom = Ui.Input();
@@ -128,7 +128,7 @@ namespace Rsolve.Modules
 
         void LoadProfiles()
         {
-            _profiles.Controls.Clear();
+            Ui.Empty(_profiles);
             _restoreTo.Items.Clear();
             if (Root == null) return;
             try
@@ -175,7 +175,7 @@ namespace Rsolve.Modules
             }
         }
 
-        void Log(string s) => Safe(() => _console.AppendText(s + Environment.NewLine));
+        void Log(string s) => _console.Line(s);
 
         async Task MeasureAsync()
         {

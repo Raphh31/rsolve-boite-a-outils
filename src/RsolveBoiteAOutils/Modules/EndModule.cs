@@ -31,11 +31,11 @@ namespace Rsolve.Modules
         readonly VStack _items = new VStack { BackColor = Theme.Surface };
         readonly Label _pcLabel = Ui.Label("", Theme.Bold);
         readonly TextBox _client = Ui.Input();
-        readonly TextBox _notes = new TextBox { Multiline = true, Height = 110, BackColor = Theme.Surface2, ForeColor = Theme.Text, BorderStyle = BorderStyle.FixedSingle, Font = Theme.Body, ScrollBars = ScrollBars.Vertical };
+        readonly TextBox _notes = Ui.Notes();
         readonly CheckBox _finalCheck = Ui.Check("Refaire un bilan pour l'état du PC au départ (le rapport montre ce qui s'est amélioré)", true);
         readonly RButton _finish = new RButton("Terminer l'intervention", true);
         readonly RButton _refresh = new RButton("Actualiser");
-        readonly TextBox _console = Ui.Console();
+        readonly LogBox _console = Ui.Console();
         readonly Label _protection = Ui.Label("", Theme.Body, Theme.Muted, true);
         readonly RButton _encrypt = new RButton("Chiffrer la clé (BitLocker)");
         readonly RButton _moveFolder = new RButton("Changer de dossier");
@@ -85,8 +85,10 @@ namespace Rsolve.Modules
             _openFolder.Click += (s, e) => Runner.Open(ClientFiles.BaseDir);
         }
 
-        public override async void OnFirstShow()
+        /// <summary>Relu à chaque passage : RTSS ou PawnIO ont pu être installés depuis la dernière fois.</summary>
+        public override async void OnShow()
         {
+            if (_busy) return;
             SyncFromSession();
             await RefreshAsync();
         }
@@ -94,10 +96,12 @@ namespace Rsolve.Modules
         void SyncFromSession()
         {
             if (_client.Text != Session.Client) _client.Text = Session.Client;
-            if (_notes.Text != Session.Notes) _notes.Text = Session.Notes;
+            if (_notes.Text.Replace("\r", "") != Session.Notes.Replace("\r", "")) _notes.Text = Session.Notes.Replace("\r", "").Replace("\n", Environment.NewLine);
         }
 
-        void Log(string s) => Safe(() => _console.AppendText(s + Environment.NewLine));
+        readonly Dictionary<string, CheckBox> _boxes = new Dictionary<string, CheckBox>();
+
+        void Log(string s) => _console.Line(s);
 
         // ---------- Inventaire ----------
 
@@ -112,12 +116,16 @@ namespace Rsolve.Modules
             _protection.ForeColor = prot.Encrypted == true || !prot.Removable ? Theme.Muted : Theme.Warning;
             _encrypt.Visible = prot.Encrypted != true && prot.Removable;
 
+            // Une case déjà décochée le reste
+            var off = new HashSet<string>(_boxes.Where(b => !b.Value.Checked).Select(b => b.Key));
+            _boxes.Clear();
             _items.SuspendLayout();
-            _items.Controls.Clear();
+            Ui.Empty(_items);
             if (_list.Count == 0) _items.Controls.Add(Ui.Muted("Rien à retirer : la boîte à outils n'a rien laissé sur ce PC."));
             foreach (var it in _list)
             {
-                it.Box = Ui.Check(it.Name, it.On);
+                it.Box = Ui.Check(it.Name, it.On && !off.Contains(it.Name));
+                _boxes[it.Name] = it.Box;
                 it.Box.Font = Theme.Bold;
                 _items.Controls.Add(it.Box);
                 var d = Ui.Muted(it.Detail);
@@ -272,6 +280,7 @@ namespace Rsolve.Modules
                 DarkMessageBox.Show(FindForm(), "Opération en cours : " + string.Join(", ", running) + ".\n\nAttends qu'elle se termine avant de finir l'intervention.", "Rsolve", MessageBoxButtons.OK, MessageBoxIcon.Warning);
                 return;
             }
+            await RefreshAsync();
             var chosen = _list.Where(i => i.Box != null && i.Box.Checked).OrderBy(i => i.Last).ToList();
             var question = chosen.Count == 0
                 ? "Terminer l'intervention et créer le rapport final ?"
@@ -317,6 +326,14 @@ namespace Rsolve.Modules
                 Log("Création du rapport…");
                 var file = await Task.Run(() => InterventionReport.Save());
                 Log("Rapport rangé dans la fiche du PC : " + file);
+                // La séance est finie : la prochaine ouverture sur ce PC en commencera une nouvelle
+                if (problems.Count == 0) Session.Close();
+                if (ReportSettings.Pdf && !Env.IsWinPE)
+                {
+                    Log("Création du PDF…");
+                    var pdf = await Task.Run(() => ReportSettings.ToPdf(file));
+                    if (pdf != null) { Log("PDF : " + pdf); file = pdf; }
+                }
                 Runner.Open(file);
                 if (_prot != null && _prot.Removable && _prot.Encrypted != true)
                     Log("Rappel : " + ClientFiles.Advice(_prot));
@@ -352,7 +369,7 @@ namespace Rsolve.Modules
             }
             if (!Dialogs.Confirm(FindForm(), "Ouvrir le chiffrement BitLocker pour " + p.Drive + " ?\n\nChoisis un mot de passe solide et garde la clé de récupération ailleurs que sur la clé elle-même (ton compte Microsoft ou un papier rangé)."))
                 return;
-            Runner.Open(Runner.Sys("control.exe"), "/name Microsoft.BitLockerDriveEncryption");
+            Runner.Tool(Runner.Sys("control.exe"), "/name Microsoft.BitLockerDriveEncryption");
         }
 
         async Task MoveFolderAsync()
@@ -365,6 +382,8 @@ namespace Rsolve.Modules
             }
             catch { dir = Dialogs.Text(FindForm(), "Fiches clients", "Dossier des fiches clients :"); }
             if (string.IsNullOrWhiteSpace(dir) || !Directory.Exists(dir)) return;
+            // Racine d'une clé (« F:\ ») : un dossier à soi, pour ne pas mélanger les fiches avec le reste
+            if (Path.GetFullPath(dir).TrimEnd('\\').Length <= 2) dir = Path.Combine(dir, "Fiches clients Rsolve");
 
             var old = ClientFiles.BaseDir;
             if (string.Equals(Path.GetFullPath(old).TrimEnd('\\'), Path.GetFullPath(dir).TrimEnd('\\'), StringComparison.OrdinalIgnoreCase)) return;

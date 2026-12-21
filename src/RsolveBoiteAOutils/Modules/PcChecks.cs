@@ -19,16 +19,6 @@ namespace Rsolve.Modules
     {
         static Check C(string area, HealthLevel level, string text, string advice = "") => Check.Of(area, level, text, advice);
 
-        static void Add(List<Check> list, Func<Check> f)
-        {
-            try { var c = f(); if (c != null) list.Add(c); } catch { }
-        }
-
-        static void AddAll(List<Check> list, Func<IEnumerable<Check>> f)
-        {
-            try { list.AddRange(f() ?? new Check[0]); } catch { }
-        }
-
         static string WindowsDrive
         {
             get
@@ -38,37 +28,70 @@ namespace Rsolve.Modules
             }
         }
 
-        /// <summary>Le bilan complet, dans l'ordre d'affichage d'origine.</summary>
-        public static List<Check> All(out string pcLine)
+        /// <summary>
+        /// Le bilan complet, dans l'ordre d'affichage d'origine. Les points sont vérifiés en parallèle (WMI et le journal de
+        /// Windows répondent lentement) ; un point qui ne répond pas en une minute est signalé et n'arrête pas les autres.
+        /// </summary>
+        public static List<Check> All(out string pcLine, Action<int, int, List<Check>> progress = null)
         {
-            var list = new List<Check>();
             // Les capteurs démarrent tout de suite : ils ont le temps de s'initialiser pendant le reste du bilan
             if (!Env.IsWinPE) { try { Perf.HardwareMonitor.Start(); } catch { } }
-            pcLine = PcLine();
+            var line = "";
+            var steps = new List<(string area, Func<IEnumerable<Check>> run)>();
+            void One(string area, Func<Check> f) => steps.Add((area, () => { var c = f(); return c == null ? new Check[0] : new[] { c }; }));
+            void Many(string area, Func<IEnumerable<Check>> f) => steps.Add((area, f));
+
+            steps.Add(("PC", () => { line = PcLine(); return new Check[0]; }));
             if (!Env.IsWinPE)
             {
-                Add(list, Memory);
-                Add(list, () => Uptime() is Check u && u.Level != HealthLevel.Good ? u : null);
+                One("Mémoire", Memory);
+                One("Redémarrage", () => Uptime() is Check u && u.Level != HealthLevel.Good ? u : null);
             }
-            AddAll(list, () => Disks(null));
-            AddAll(list, FreeSpace);
+            Many("Disques", () => Disks(null));
+            Many("Espace libre", FreeSpace);
             if (!Env.IsWinPE)
             {
-                Add(list, Activation);
-                AddAll(list, Antivirus);
-                Add(list, LastUpdate);
-                Add(list, RebootPending);
-                Add(list, TpmAndSecureBoot);
-                Add(list, () => Startup() is Check s && s.Level != HealthLevel.Good ? s : null);
-                Add(list, Crashes);
-                Add(list, WindowsSupport);
-                Add(list, Drivers);
-                Add(list, Temperatures);
+                One("Activation", Activation);
+                Many("Antivirus", Antivirus);
+                One("Mises à jour Windows", LastUpdate);
+                One("Redémarrage", RebootPending);
+                One("TPM et démarrage sécurisé", TpmAndSecureBoot);
+                One("Certificats Secure Boot", SecureBootCertificates);
+                One("Démarrage", () => Startup() is Check s && s.Level != HealthLevel.Good ? s : null);
+                One("Plantages (30 jours)", Crashes);
+                One("Version de Windows", WindowsSupport);
+                One("Pilotes", Drivers);
+                One("Températures au repos", Temperatures);
             }
-            AddAll(list, BitLocker);
-            if (!Env.IsWinPE) Add(list, RestorePoints);
-            Add(list, Battery);
-            return list;
+            Many("BitLocker", BitLocker);
+            if (!Env.IsWinPE) One("Points de restauration", RestorePoints);
+            One("Batterie", Battery);
+
+            var results = new List<Check>[steps.Count];
+            int done = 0;
+            using (var slots = new System.Threading.SemaphoreSlim(4))
+            {
+                var tasks = steps.Select((step, i) => System.Threading.Tasks.Task.Run(() =>
+                {
+                    slots.Wait();
+                    try
+                    {
+                        var t = System.Threading.Tasks.Task.Run(() => (step.run() ?? new Check[0]).ToList());
+                        try
+                        {
+                            results[i] = t.Wait(60000) ? t.Result
+                                : new List<Check> { C(step.area, HealthLevel.Unknown, "Vérification trop longue : Windows n'a pas répondu en une minute.") };
+                        }
+                        catch { results[i] = new List<Check>(); }   // point non lisible sur ce PC : on continue sans lui
+                    }
+                    finally { slots.Release(); }
+                    var n = System.Threading.Interlocked.Increment(ref done);
+                    try { progress?.Invoke(n, steps.Count, results.Where(r => r != null).SelectMany(r => r).ToList()); } catch { }
+                })).ToArray();
+                System.Threading.Tasks.Task.WaitAll(tasks);
+            }
+            pcLine = line;
+            return results.SelectMany(r => r).ToList();
         }
 
         // ---------- Identité ----------
@@ -257,7 +280,9 @@ namespace Rsolve.Modules
                     : C("Antivirus", HealthLevel.Caution, name + " actif mais pas à jour.", "Mettre à jour les signatures (Réparations > Analyse antivirus)."));
             }
             if (active.Count == 0)
-                list.Add(C("Antivirus", HealthLevel.Bad, avs.Count == 0 ? "Aucun antivirus détecté." : "Aucun antivirus actif.", "Réactiver Microsoft Defender dans Sécurité Windows."));
+                list.Add(C("Antivirus", HealthLevel.Bad, avs.Count == 0 ? "Aucun antivirus détecté."
+                    : "Aucun antivirus actif (" + string.Join(", ", avs.Select(a => Wmi.Str(a, "displayName")).Where(n => n.Length > 0).Distinct()) + " : coupé ou abonnement expiré).",
+                    "Désinstaller l'antivirus expiré s'il y en a un, puis réactiver Microsoft Defender dans Sécurité Windows."));
             else if (active.Count > 1)
                 list.Add(C("Antivirus en double", HealthLevel.Caution, active.Count + " antivirus actifs en même temps (" + string.Join(", ", active.Select(a => Wmi.Str(a, "displayName"))) + ").",
                     "Deux antivirus se gênent et ralentissent le PC : en garder un seul (Microsoft Defender suffit pour un particulier)."));
@@ -295,6 +320,29 @@ namespace Rsolve.Modules
                 tpm && secure ? "" : "Nécessaires pour Windows 11 : à activer dans le BIOS (fTPM / PTT, Secure Boot).");
         }
 
+        /// <summary>
+        /// Certificats du démarrage sécurisé : ceux de 2011 expirent à partir de juin 2026, Windows Update les remplace par
+        /// ceux de 2023. État écrit par Windows dans UEFICA2023Status (« Updated » quand tout est fait). Le PC démarre
+        /// toujours sans eux, mais ne reçoit plus les corrections de sécurité du démarrage.
+        /// </summary>
+        public static Check SecureBootCertificates()
+        {
+            using (var k = Registry.LocalMachine.OpenSubKey(@"SYSTEM\CurrentControlSet\Control\SecureBoot\State"))
+                if (!(k?.GetValue("UEFISecureBootEnabled") is int v && v == 1)) return null;   // démarrage sécurisé coupé : sans objet
+            using (var k = Registry.LocalMachine.OpenSubKey(@"SYSTEM\CurrentControlSet\Control\SecureBoot\Servicing"))
+            {
+                var status = k?.GetValue("UEFICA2023Status") as string ?? "";
+                var error = k?.GetValue("UEFICA2023Error") is int e && e != 0;
+                if (status.Equals("Updated", StringComparison.OrdinalIgnoreCase))
+                    return C("Certificats Secure Boot", HealthLevel.Good, "Certificats de démarrage 2023 installés.");
+                if (status.Equals("InProgress", StringComparison.OrdinalIgnoreCase) && !error)
+                    return C("Certificats Secure Boot", HealthLevel.Unknown, "Remplacement des certificats de démarrage en cours.", "Se termine tout seul avec Windows Update et un ou deux redémarrages.");
+                return C("Certificats Secure Boot", HealthLevel.Caution,
+                    "Les certificats de démarrage de 2011 (qui expirent depuis juin 2026) ne sont pas encore remplacés" + (error ? " : Windows a rencontré une erreur" : "") + ".",
+                    error ? "Mettre à jour le BIOS depuis le site du fabricant, puis relancer Windows Update." : "Installer toutes les mises à jour de Windows et redémarrer. Le PC marche en attendant.");
+            }
+        }
+
         /// <summary>Programmes activés au démarrage (registre et dossiers Démarrage, comme le Gestionnaire des tâches).</summary>
         public static Check Startup()
         {
@@ -307,7 +355,15 @@ namespace Rsolve.Modules
 
         public static Check Crashes()
         {
-            int bsod = 0, power = 0, disk = 0;
+            int bsod = 0, power = 0, bad = 0, slow = 0, usb = 0;
+            // Erreurs disque : une clé ou un disque USB débranché trop vite en crée aussi, il ne faut pas accuser le disque du PC
+            var inside = new HashSet<int>();
+            try
+            {
+                foreach (var d in Wmi.Query("SELECT Index, InterfaceType FROM Win32_DiskDrive"))
+                    if (!Wmi.Str(d, "InterfaceType").Equals("USB", StringComparison.OrdinalIgnoreCase)) inside.Add((int)(Wmi.Long(d, "Index") ?? -1));
+            }
+            catch { }
             var q = new EventLogQuery("System", PathType.LogName,
                 "*[System[(EventID=41 or EventID=1001 or EventID=7 or EventID=153) and TimeCreated[timediff(@SystemTime) <= 2592000000]]]");
             using (var reader = new EventLogReader(q))
@@ -317,11 +373,25 @@ namespace Rsolve.Modules
                         var src = r.ProviderName ?? "";
                         if (r.Id == 41 && src.Contains("Kernel-Power")) power++;
                         else if (r.Id == 1001 && (src.Contains("WER-SystemErrorReporting") || src == "BugCheck")) bsod++;
-                        else if (src == "disk") disk++;
+                        else if (src == "disk")
+                        {
+                            string dev = "";
+                            try { dev = r.Properties.Count > 0 ? r.Properties[0].Value as string ?? "" : ""; } catch { }
+                            var m = System.Text.RegularExpressions.Regex.Match(dev, @"Harddisk(\d+)", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+                            if (m.Success && inside.Count > 0 && !inside.Contains(int.Parse(m.Groups[1].Value))) usb++;
+                            else if (r.Id == 7) bad++;
+                            else slow++;
+                        }
                     }
-            var level = bsod > 2 || disk > 0 ? HealthLevel.Bad : bsod > 0 || power > 2 ? HealthLevel.Caution : HealthLevel.Good;
-            return C("Plantages (30 jours)", level, bsod + " écran(s) bleu(s), " + power + " arrêt(s) brutal(aux), " + disk + " erreur(s) disque.",
-                level == HealthLevel.Good ? "" : "Module Plantages pour le détail et les pistes.");
+            var level = bsod > 2 || bad > 0 || slow >= 10 ? HealthLevel.Bad : bsod > 0 || power > 2 || slow > 0 ? HealthLevel.Caution : HealthLevel.Good;
+            var parts = new List<string> { bsod == 0 ? "aucun écran bleu" : bsod + " écran(s) bleu(s)", power == 0 ? "aucun arrêt brutal" : power + " arrêt(s) brutal(aux)" };
+            if (bad > 0) parts.Add(bad + " secteur(s) illisible(s) sur un disque du PC");
+            if (slow > 0) parts.Add(slow + " lecture(s) ou écriture(s) recommencée(s) sur un disque du PC");
+            if (usb > 0) parts.Add(usb + " erreur(s) sur un disque USB (souvent débranché trop vite)");
+            if (bad + slow + usb == 0) parts.Add("aucune erreur disque");
+            var text = string.Join(", ", parts);
+            return C("Plantages (30 jours)", level, char.ToUpper(text[0]) + text.Substring(1) + ".",
+                level == HealthLevel.Good ? "" : (bad + slow > 0 ? "Sauvegarder les données, puis contrôler le disque et son câble. " : "") + "Module Plantages pour le détail et les pistes.");
         }
 
         /// <summary>
@@ -339,6 +409,16 @@ namespace Rsolve.Modules
                 var display = k.GetValue("DisplayVersion") as string ?? "";
                 var edition = k.GetValue("EditionID") as string ?? "";
                 var now = DateTime.Now;
+                var name = "";
+                try { name = Wmi.Str(Wmi.Query("SELECT Caption FROM Win32_OperatingSystem").FirstOrDefault(), "Caption").Replace("Microsoft ", ""); } catch { }
+                if ((k.GetValue("InstallationType") as string ?? "").StartsWith("Server", StringComparison.OrdinalIgnoreCase))
+                    return C("Version de Windows", HealthLevel.Unknown, name + " (build " + build + ") : version serveur, dates de support à vérifier chez Microsoft.");
+                if (build > 0 && build < 10240)
+                    return C("Version de Windows", HealthLevel.Bad, (name.Length > 0 ? name : "Cette version de Windows") + " ne reçoit plus aucune mise à jour de sécurité depuis des années.",
+                        "À remplacer par Windows 11 si le PC est compatible, sinon par un PC plus récent ou un Linux léger. En attendant, éviter la banque et les mots de passe dessus.");
+                var ltsc = edition.IndexOf("EnterpriseS", StringComparison.OrdinalIgnoreCase) >= 0;
+                if (ltsc)
+                    return C("Version de Windows", HealthLevel.Unknown, name + " : version LTSC, suivie plus longtemps que les autres (dates à vérifier chez Microsoft).");
                 if (build > 0 && build < 22000)
                     return C("Version de Windows", HealthLevel.Caution, "Windows 10 n'est plus mis à jour par Microsoft depuis le 14 octobre 2025 (sauf inscription aux mises à jour de sécurité étendues, ESU).",
                         "Passer à Windows 11 si le PC est compatible (TPM 2.0, processeur récent), sinon activer l'ESU dans Windows Update.");
@@ -378,11 +458,15 @@ namespace Rsolve.Modules
             try { Perf.HardwareMonitor.Start(); } catch { }
             for (int i = 0; i < 24 && Perf.HardwareMonitor.Last == null && !Perf.HardwareMonitor.Failed; i++) System.Threading.Thread.Sleep(250);
             var k = Perf.HardwareMonitor.Last?.Key;
-            if (k == null || (!k.CpuTemp.HasValue && !k.GpuTemp.HasValue)) return null;
-            var hot = k.CpuTemp >= 80 || k.GpuTemp >= 80;
-            var warm = k.CpuTemp >= 65 || k.GpuTemp >= 65;
-            var t = (k.CpuTemp.HasValue ? "processeur " + k.CpuTemp.Value.ToString("0") + " °C" : "") + (k.CpuTemp.HasValue && k.GpuTemp.HasValue ? ", " : "")
-                    + (k.GpuTemp.HasValue ? "carte graphique " + k.GpuTemp.Value.ToString("0") + " °C" : "");
+            if (k == null) return null;
+            // Un capteur absent (machine virtuelle, PawnIO pas installé) répond souvent 0 : ce n'est pas une température
+            var cpu = k.CpuTemp > 5 && k.CpuTemp < 130 ? k.CpuTemp : null;
+            var gpu = k.GpuTemp > 5 && k.GpuTemp < 130 ? k.GpuTemp : null;
+            if (!cpu.HasValue && !gpu.HasValue) return null;
+            var hot = cpu >= 80 || gpu >= 80;
+            var warm = cpu >= 65 || gpu >= 65;
+            var t = (cpu.HasValue ? "Processeur " + cpu.Value.ToString("0") + " °C" : "") + (cpu.HasValue && gpu.HasValue ? ", " : "")
+                    + (gpu.HasValue ? (cpu.HasValue ? "carte" : "Carte") + " graphique " + gpu.Value.ToString("0") + " °C" : "");
             return C("Températures au repos", hot ? HealthLevel.Bad : warm ? HealthLevel.Caution : HealthLevel.Good, t + ".",
                 hot || warm ? "Chaud pour un PC au calme : dépoussiérer, vérifier les ventilateurs, puis le Test de chauffe du module Performances." : "");
         }

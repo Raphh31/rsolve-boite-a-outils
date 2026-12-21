@@ -19,7 +19,7 @@ namespace Rsolve.Modules
     public class ImageModule : ModuleView
     {
         readonly ScrollPage _page = new ScrollPage();
-        readonly TextBox _console = Ui.Console();
+        readonly LogBox _console = Ui.Console();
         readonly ProgressBar _progress = new ProgressBar { Height = 10, Style = ProgressBarStyle.Continuous };
         readonly Label _progressText = Ui.Muted("");
         CancellationTokenSource _cts;
@@ -75,7 +75,7 @@ namespace Rsolve.Modules
             finally { _busy = false; }
         }
 
-        void Log(string s) => Safe(() => _console.AppendText(s + Environment.NewLine));
+        void Log(string s) => _console.Line(s);
 
         void Progress(double pct, string text) => Safe(() =>
         {

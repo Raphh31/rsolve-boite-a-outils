@@ -6,6 +6,7 @@ using Rsolve.Core;
 using RsolvePilotes.Services;
 using Rsolve.Disks;
 using Rsolve.Perf;
+using Check2 = Rsolve.Core.Check;
 
 namespace Rsolve.Tests
 {
@@ -38,6 +39,10 @@ namespace Rsolve.Tests
             Run("Fiches clients", Clients);
             Run("Bilans : comparaison avant / après", Compare);
             Run("Périphériques disparus", Devices);
+            Run("Journaux : avancement et résultat de SFC", Logs);
+            Run("Recherche d'une action", Search);
+            Run("Séance : enregistrer et reprendre", SessionRoundTrip);
+            Run("Ce qui prend de la place", Space);
             Console.WriteLine(_ok + " vérification(s) réussie(s), " + _ko + " échec(s).");
             return _ko == 0 ? 0 : 1;
         }
@@ -49,6 +54,80 @@ namespace Rsolve.Tests
         }
 
         // ------------------------------------------------------------------
+
+        static void Logs()
+        {
+            Check(LogRules.ProgressKey("La vérification 12% est terminée.") == LogRules.ProgressKey("La vérification 100% est terminée."), "SFC : même barre");
+            Check(LogRules.ProgressKey("[====      12.0%      ]") == LogRules.ProgressKey("[=========== 58.3% ===]"), "DISM : même barre");
+            Check(LogRules.ProgressKey("Opération réussie.") == null, "ligne normale");
+            Check(LogRules.ProgressKey("") == null, "ligne vide");
+            Check(LogRules.ProgressKey("Copie 12 %") != LogRules.ProgressKey("Vérification 12 %"), "deux opérations différentes");
+            Check(LogRules.ReadSfc("Le programme de protection des ressources Windows n’a trouvé aucune violation d’intégrité.") == LogRules.SfcResult.Clean, "SFC propre (fr)");
+            Check(LogRules.ReadSfc("La protection des ressources Windows a trouvé des fichiers endommagés et les a réparés.") == LogRules.SfcResult.Repaired, "SFC réparé (fr)");
+            Check(LogRules.ReadSfc("Windows Resource Protection found corrupt files but was unable to fix some of them.") == LogRules.SfcResult.NotAllRepaired, "SFC incomplet (en)");
+            Check(LogRules.ReadSfc("Windows Resource Protection found corrupt files and successfully repaired them.") == LogRules.SfcResult.Repaired, "SFC réparé (en)");
+            Check(LogRules.ReadSfc("Windows Resource Protection could not perform the requested operation.") == LogRules.SfcResult.CouldNotRun, "SFC impossible (en)");
+            Check(LogRules.ReadSfc("bla") == LogRules.SfcResult.Unknown, "SFC inconnu");
+        }
+
+        static void Space()
+        {
+            var root = Path.Combine(Path.GetTempPath(), "rsolve-test-" + Guid.NewGuid().ToString("N"));
+            try
+            {
+                Directory.CreateDirectory(Path.Combine(root, "a", "b"));
+                File.WriteAllBytes(Path.Combine(root, "petit.txt"), new byte[1000]);
+                File.WriteAllBytes(Path.Combine(root, "a", "moyen.bin"), new byte[5000]);
+                using (var f = File.Create(Path.Combine(root, "a", "b", "gros.bin"))) f.SetLength(SpaceScanner.BigFile + 10);
+                var n = SpaceScanner.Scan(root, null, System.Threading.CancellationToken.None);
+                Check(n.Size == SpaceScanner.BigFile + 10 + 6000, "total de l'arborescence : " + n.Size);
+                Check(n.Files == 3, "nombre de fichiers");
+                Check(n.Folders.Count == 1 && n.Folders[0].Size == SpaceScanner.BigFile + 10 + 5000, "taille du sous-dossier");
+                Check(n.SmallFiles == 1000, "petits fichiers de la racine");
+                var big = SpaceScanner.Biggest(n, 5);
+                Check(big.Count == 1 && big[0].Key == Path.Combine(root, "a", "b", "gros.bin"), "plus gros fichier");
+                Check(SpaceScanner.Explain("PAGEFILE.SYS").Length > 0 && SpaceScanner.Explain("photos").Length == 0, "explications");
+            }
+            finally { try { Directory.Delete(root, true); } catch { } }
+        }
+
+        static void Search()
+        {
+            string First(string q) => ActionIndex.Find(q).FirstOrDefault()?.Label ?? "";
+            Check(First("ecran bleu") == "Écrans bleus et plantages", "« ecran bleu » : " + First("ecran bleu"));
+            Check(First("imprimante") == "Imprimante bloquée", "« imprimante »");
+            Check(First("cloner") == "Cloner un disque", "« cloner »");
+            Check(ActionIndex.Find("wifi").Count >= 3, "« wifi » trouve plusieurs outils");
+            Check(ActionIndex.Find("wi-fi").Count >= 3, "« wi-fi » aussi");
+            Check(First("bsod") == "Écrans bleus et plantages", "« bsod »");
+            Check(First("son") == "Plus de son", "« son » : " + First("son"));
+            Check(ActionIndex.Find("xyzxyz").Count == 0, "rien trouvé");
+            Check(ActionIndex.Find("  ").Count == 0, "recherche vide");
+        }
+
+        static void SessionRoundTrip()
+        {
+            var d = new SessionData
+            {
+                Started = new DateTime(2026, 12, 21, 14, 5, 0), Saved = new DateTime(2026, 12, 21, 15, 0, 30), Client = "Mme Dupont\tTest",
+                Notes = "Ligne 1\nC:\\nouveau \\ fin\n", PcLine = "PC · 16 Go", CheckTime = new DateTime(2026, 12, 21, 14, 10, 0),
+                First = new List<Check2> { Check2.Of("Disque", HealthLevel.Bad, "Mauvais", "Remplacer") },
+                Last = new List<Check2> { Check2.Of("Disque", HealthLevel.Good, "Neuf") },
+                Report = "Rapport.html", ReportLine = "2026-12-21 14:30\tMme Dupont\tRésumé\tRapport.html",
+            };
+            d.Log.Add(new SessionData.LogLine { Time = new DateTime(2026, 12, 21, 14, 20, 0), Level = HealthLevel.Good, Area = "Nettoyage", Text = "2 Go libérés" });
+            var r = SessionData.Read(d.Write());
+            Check(r != null && r.Client == d.Client && r.Notes == d.Notes, "client et notes identiques");
+            Check(r.Started == d.Started && r.Saved == d.Saved && r.CheckTime == d.CheckTime, "dates identiques");
+            Check(r.First.Count == 1 && r.First[0].Level == HealthLevel.Bad && r.First[0].Advice == "Remplacer", "premier bilan");
+            Check(r.Last.Count == 1 && r.Last[0].Level == HealthLevel.Good, "dernier bilan");
+            Check(r.Log.Count == 1 && r.Log[0].Text == "2 Go libérés" && r.ReportLine == d.ReportLine, "journal et rapport");
+            Check(SessionData.Read("n'importe quoi") == null, "fichier étranger refusé");
+            Check(SessionData.Read("version\t1\nfait\tpas une date\tGood\ta\tb") is SessionData bad && bad.Log.Count == 0, "ligne abîmée ignorée");
+            Check(Check2.FixFor(Check2.Of("Espace C:", HealthLevel.Bad, ""), false)?.module == "Nettoyage", "constat vers écran");
+            Check(Check2.FixFor(Check2.Of("Espace C:", HealthLevel.Good, ""), false) == null, "rien à régler quand tout va bien");
+            Check(Check2.ClientAdvice(Check2.Of("x", HealthLevel.Bad, "", "Module Nettoyage.")) == "", "conseil technique pas montré au client");
+        }
 
         static void Formats()
         {

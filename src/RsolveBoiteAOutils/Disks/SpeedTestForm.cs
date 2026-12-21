@@ -50,10 +50,10 @@ namespace Rsolve.Disks
             BackColor = Theme.Bg;
             ForeColor = Theme.Text;
             Font = Theme.Body;
-            AutoScaleMode = AutoScaleMode.Dpi;
+            AutoScaleMode = AutoScaleMode.None;
             StartPosition = FormStartPosition.CenterParent;
-            Size = new Size(860, 600);
-            MinimumSize = new Size(700, 480);
+            Size = Scaling.Window(860, 600);
+            MinimumSize = Scaling.Window(700, 480);
 
             var page = new ScrollPage();
             page.Add(Ui.Label("Test de vitesse", Theme.H1));

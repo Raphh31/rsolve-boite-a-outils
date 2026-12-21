@@ -3,6 +3,7 @@ using System.Diagnostics;
 using System.Globalization;
 using System.IO;
 using System.Text;
+using System.Threading;
 using System.Threading.Tasks;
 
 namespace Rsolve.Core
@@ -22,8 +23,14 @@ namespace Rsolve.Core
             return Path.Combine(win, "System32", exe);
         }
 
-        /// <summary>Lance une commande ; onLine reçoit chaque ligne. Retourne le code de sortie.</summary>
-        public static Task<int> RunAsync(string file, string args, Action<string> onLine, Encoding encoding = null)
+        /// <summary>Code de sortie renvoyé quand l'utilisateur a arrêté l'outil.</summary>
+        public const int Cancelled = -2;
+
+        /// <summary>
+        /// Lance une commande ; onLine reçoit chaque ligne. Retourne le code de sortie (-1 : impossible à lancer, Cancelled : arrêtée).
+        /// Encodage : celui de la console par défaut ; certains outils (sfc) écrivent en UTF-16.
+        /// </summary>
+        public static Task<int> RunAsync(string file, string args, Action<string> onLine, Encoding encoding = null, CancellationToken ct = default(CancellationToken))
         {
             return Task.Run(() =>
             {
@@ -39,6 +46,7 @@ namespace Rsolve.Core
                 };
                 try
                 {
+                    if (ct.IsCancellationRequested) return Cancelled;
                     using (var p = new Process { StartInfo = psi })
                     {
                         DataReceivedEventHandler h = (s, e) =>
@@ -52,8 +60,9 @@ namespace Rsolve.Core
                         p.Start();
                         p.BeginOutputReadLine();
                         p.BeginErrorReadLine();
-                        p.WaitForExit();
-                        return p.ExitCode;
+                        using (ct.Register(() => { try { p.Kill(); } catch { } }))
+                            p.WaitForExit();
+                        return ct.IsCancellationRequested ? Cancelled : p.ExitCode;
                     }
                 }
                 catch (Exception ex)
@@ -109,15 +118,10 @@ namespace Rsolve.Core
             lock (sb) return sb.ToString();
         }
 
-        public static void Open(string target, string args = null)
-        {
-            try
-            {
-                var psi = new ProcessStartInfo(target) { UseShellExecute = true };
-                if (!string.IsNullOrEmpty(args)) psi.Arguments = args;
-                Process.Start(psi);
-            }
-            catch { }
-        }
+        /// <summary>Ouvre une page web, un fichier ou un dossier, sans donner les droits administrateur au navigateur.</summary>
+        public static void Open(string target, string args = null) => Shell.OpenAsUser(target, args);
+
+        /// <summary>Lance un outil de Windows avec les droits de l'appli (administrateur).</summary>
+        public static void Tool(string exe, string args = null) => Shell.Start(exe, args);
     }
 }

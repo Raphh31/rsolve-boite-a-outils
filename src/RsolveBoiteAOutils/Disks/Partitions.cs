@@ -23,6 +23,7 @@ namespace Rsolve.Disks
         public bool IsBoot;              // contient le Windows en cours
         public bool IsSystem;            // partition de démarrage (EFI / active)
         public bool IsHidden;
+        public bool IsActive;            // MBR : partition sur laquelle le BIOS démarre
         public bool IsUnallocated;       // zone libre (pas une vraie partition)
         public ManagementObject Wmi;
 
@@ -91,6 +92,7 @@ namespace Rsolve.Disks
                     IsBoot = Wmi.Str(p, "IsBoot") == "True",
                     IsSystem = Wmi.Str(p, "IsSystem") == "True",
                     IsHidden = Wmi.Str(p, "IsHidden") == "True",
+                    IsActive = Wmi.Str(p, "IsActive") == "True",
                     Kind = KindOf(Wmi.Str(p, "GptType"), (int)(Wmi.Long(p, "MbrType") ?? 0)),
                     Wmi = p,
                 };

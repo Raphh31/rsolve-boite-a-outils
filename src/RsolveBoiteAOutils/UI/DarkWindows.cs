@@ -105,9 +105,11 @@ namespace Rsolve.UI
 
         static int ColorRef(Color c) => c.R | (c.G << 8) | (c.B << 16);
 
-        /// <summary>Applique le thème au contrôle et à ses enfants, et à ceux qui seront ajoutés ensuite.</summary>
+        /// <summary>Applique le thème et l'échelle de l'écran au contrôle et à ses enfants, et à ceux qui seront ajoutés ensuite.</summary>
         static void Hook(Control c)
         {
+            // Une seule fois par contrôle, même retiré puis remis ailleurs ; agrandi au passage si l'écran est à 125 ou 150 %
+            if (!Scaling.Once(c)) return;
             if (c.IsHandleCreated) Style(c);
             else c.HandleCreated += (s, e) => Style((Control)s);
             c.ControlAdded += (s, e) => Hook(e.Control);

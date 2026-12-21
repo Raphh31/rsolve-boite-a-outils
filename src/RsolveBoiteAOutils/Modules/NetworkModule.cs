@@ -18,7 +18,7 @@ namespace Rsolve.Modules
     {
         readonly ScrollPage _page = new ScrollPage();
         readonly Card _adapters = new Card("Cartes réseau");
-        readonly TextBox _console = Ui.Console();
+        readonly LogBox _console = Ui.Console();
         readonly RButton _test = new RButton("Tester la connexion", true);
         readonly RButton _speed = new RButton("Tester le débit");
 
@@ -126,7 +126,7 @@ namespace Rsolve.Modules
             try { return p.GetIPv4Properties()?.IsDhcpEnabled == true ? "automatique" : "adresse fixe"; } catch { return "?"; }
         }
 
-        void Write(string s) => Safe(() => _console.AppendText(s + Environment.NewLine));
+        void Write(string s) => _console.Line(s);
 
         async Task TestAsync()
         {

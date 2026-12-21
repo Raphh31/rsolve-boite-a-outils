@@ -59,7 +59,7 @@ namespace Rsolve.Modules
         }
 
         readonly ScrollPage _page = new ScrollPage();
-        readonly TextBox _console = Ui.Console();
+        readonly LogBox _console = Ui.Console();
         readonly List<Scenario> _scenarios = new List<Scenario>();
         readonly ToolTip _tips = Ui.Tips();
         HashSet<string> _pack = new HashSet<string>(SoftwareModule.Pack.Where(p => p.on).Select(p => p.id), StringComparer.OrdinalIgnoreCase);
@@ -151,7 +151,7 @@ namespace Rsolve.Modules
             _pack = new HashSet<string>(SoftwareModule.Pack.Where((p, i) => res[i]).Select(p => p.id), StringComparer.OrdinalIgnoreCase);
         }
 
-        void Log(string s) => Safe(() => _console.AppendText(s + Environment.NewLine));
+        void Log(string s) => _console.Line(s);
 
         static Task<Check> Bg(Func<Check> f) => Task.Run(f);
 
@@ -180,7 +180,7 @@ namespace Rsolve.Modules
             foreach (var s in _scenarios) s.Go.Enabled = false;
             _console.Clear();
             sc.Summary.Visible = false;
-            sc.Leads.Controls.Clear();
+            Ui.Empty(sc.Leads);
             foreach (var st in sc.Steps)
             {
                 st.Result.Visible = false;

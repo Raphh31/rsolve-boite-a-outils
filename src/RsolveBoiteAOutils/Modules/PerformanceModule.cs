@@ -531,8 +531,10 @@ namespace Rsolve.Modules
             page.Add(opts);
 
             var prev = new Card("Aperçu (sans les couleurs)");
-            _ovPreview = Ui.Console();
-            _ovPreview.Height = 130;
+            _ovPreview = Ui.Notes(130);
+            _ovPreview.ReadOnly = true;
+            _ovPreview.Font = Theme.Mono;
+            _ovPreview.BackColor = Theme.Bg;
             prev.Controls.Add(_ovPreview);
             page.Add(prev);
 

@@ -12,9 +12,9 @@ using Rsolve.UI;
 namespace Rsolve
 {
     /// <summary>
-    /// « RsolveBoiteAOutils.exe --captures dossier [échelle] » : ouvre chaque écran et l'enregistre en image.
+    /// « RsolveBoiteAOutils.exe --captures dossier [--echelle=1.5] » : ouvre chaque écran et l'enregistre en image.
     /// Sert à relire l'interface sans PC sous la main (GitHub) et à illustrer le README. Lectures seulement.
-    /// L'échelle (1.25, 1.5…) imite un écran réglé à 125 ou 150 % dans Windows.
+    /// L'échelle imite un écran réglé à 125 ou 150 % dans Windows.
     /// </summary>
     static class Captures
     {

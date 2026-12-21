@@ -34,10 +34,10 @@ namespace Rsolve.Modules
             BackColor = Theme.Bg;
             ForeColor = Theme.Text;
             Font = Theme.Body;
-            AutoScaleMode = AutoScaleMode.Dpi;
+            AutoScaleMode = AutoScaleMode.None;
             StartPosition = FormStartPosition.CenterParent;
-            Size = new Size(860, 560);
-            MinimumSize = new Size(640, 420);
+            Size = Scaling.Window(860, 560);
+            MinimumSize = Scaling.Window(640, 420);
 
             var page = new ScrollPage();
             page.Add(Ui.Label(driver.DeviceName, Theme.H1));

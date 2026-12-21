@@ -319,7 +319,10 @@ namespace Rsolve.Perf
             }
 
             // ----- Mémoire -----
-            var memHw = all.Select(x => x.hw).FirstOrDefault(h => h.HardwareType == HardwareType.Memory);
+            // Plusieurs « mémoires » selon la version de la bibliothèque : barrettes, mémoire virtuelle (avec le fichier d'échange)
+            // et mémoire totale. C'est la vraie RAM qu'on veut.
+            var memHw = all.Select(x => x.hw).Where(h => h.HardwareType == HardwareType.Memory && h.Name.IndexOf("Virtual", StringComparison.OrdinalIgnoreCase) < 0)
+                .FirstOrDefault(h => all.Any(x => x.hw == h && x.s.SensorType == SensorType.Data && x.s.Name == "Memory Used"));
             if (memHw != null)
             {
                 var mem = all.Where(x => x.hw == memHw).ToList();
@@ -338,6 +341,12 @@ namespace Rsolve.Perf
                     k.MaxDiskTempName = x.hw.Name;
                 }
             }
+
+            // Un capteur absent (machine virtuelle, PawnIO pas installé) répond 0 : on affiche « pas de valeur », pas « 0 °C »
+            if (!(k.CpuTemp > 5)) k.CpuTemp = null;
+            if (!(k.GpuTemp > 5)) k.GpuTemp = null;
+            if (!(k.CpuClock > 0)) k.CpuClock = null;
+            if (!(k.CpuPower > 0)) k.CpuPower = null;
             return k;
         }
     }

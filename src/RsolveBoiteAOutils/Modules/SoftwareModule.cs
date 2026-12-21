@@ -96,7 +96,7 @@ namespace Rsolve.Modules
             ("Malwarebytes.Malwarebytes", "Malwarebytes", false),
         };
 
-        readonly TextBox _wingetLog = Ui.Console();
+        readonly LogBox _wingetLog = Ui.Console();
         readonly List<(string id, CheckBox box)> _packBoxes = new List<(string, CheckBox)>();
 
         Card WingetCard()
@@ -146,7 +146,7 @@ namespace Rsolve.Modules
             return c;
         }
 
-        void WLog(string s) => Safe(() => _wingetLog.AppendText(s + Environment.NewLine));
+        void WLog(string s) => _wingetLog.Line(s);
 
         System.Threading.Tasks.Task<int> Winget(string args) => WingetAsync(args, WLog);
 
@@ -198,7 +198,7 @@ namespace Rsolve.Modules
             ("*Booking*", "Booking.com"),
         };
 
-        readonly TextBox _appxLog = Ui.Console();
+        readonly LogBox _appxLog = Ui.Console();
 
         Card AppxCard()
         {
@@ -220,7 +220,7 @@ namespace Rsolve.Modules
                 if (patterns.Count == 0) return;
                 if (!Dialogs.Confirm(FindForm(), "Retirer les applis cochées qui sont installées ?")) return;
                 remove.Enabled = false;
-                await RemoveAppxAsync(patterns, l => Safe(() => _appxLog.AppendText(l + Environment.NewLine)));
+                await RemoveAppxAsync(patterns, l => _appxLog.Line(l));
                 remove.Enabled = true;
             };
             c.Controls.Add(Ui.Row(remove));
@@ -327,7 +327,7 @@ namespace Rsolve.Modules
             // Les désinstallateurs MSI passent par msiexec /I : on force /X pour désinstaller
             if (cmd.IndexOf("msiexec", StringComparison.OrdinalIgnoreCase) >= 0)
                 cmd = System.Text.RegularExpressions.Regex.Replace(cmd, @"/I\s*\{", "/X{", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
-            Runner.Open(Runner.Sys("cmd.exe"), "/c \"" + cmd + "\"");
+            Runner.Tool(Runner.Sys("cmd.exe"), "/c \"" + cmd + "\"");
         }
     }
 }

@@ -249,8 +249,12 @@ namespace RsolvePilotes.Infra
     {
         public static string AppDir => AppDomain.CurrentDomain.BaseDirectory;
 
+        /// <summary>Emplacement choisi par l'appli qui utilise ce moteur (la Boîte à outils range tout sur la clé dans WinPE).</summary>
+        public static Func<string, string> DataDirOverride;
+
         public static string DataDir(string name)
         {
+            if (DataDirOverride != null) return DataDirOverride(name);
             var local = Path.Combine(AppDir, name);
             if (TryEnsureWritable(local)) return local;
             var fallback = Path.Combine(

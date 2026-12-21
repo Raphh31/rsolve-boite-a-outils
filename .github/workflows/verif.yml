@@ -56,7 +56,7 @@ jobs:
           $exe = Resolve-Path "src/RsolveBoiteAOutils/bin/Release/net48/RsolveBoiteAOutils.exe"
           foreach ($e in '1', '1.5') {
             $dir = Join-Path $env:RUNNER_TEMP "captures-$e"
-            Start-Process -FilePath $exe -ArgumentList "--captures", "`"$dir`"", $e -Wait
+            Start-Process -FilePath $exe -ArgumentList "--captures", "`"$dir`"", "--echelle=$e" -Wait
           }
           $zip = Join-Path $env:RUNNER_TEMP "captures.zip"
           Compress-Archive -Path (Join-Path $env:RUNNER_TEMP "captures-*") -DestinationPath $zip -Force

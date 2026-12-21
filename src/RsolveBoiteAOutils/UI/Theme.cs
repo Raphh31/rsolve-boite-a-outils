@@ -23,13 +23,24 @@ namespace Rsolve.UI
         public static readonly Color Danger = ColorTranslator.FromHtml("#EF6B6B");
         public static readonly Color Success = ColorTranslator.FromHtml("#34D399");
 
-        public static readonly Font Body = new Font("Segoe UI", 9.75f);
-        public static readonly Font Small = new Font("Segoe UI", 8.75f);
-        public static readonly Font Bold = new Font("Segoe UI Semibold", 9.75f);
-        public static readonly Font H2 = new Font("Segoe UI Semibold", 12.5f);
-        public static readonly Font H1 = new Font("Segoe UI Semibold", 16f);
-        public static readonly Font Big = new Font("Segoe UI Semibold", 26f);
-        public static readonly Font Mono = new Font("Consolas", 9.5f);
+        public static readonly Font Body = F("Segoe UI", 9.75f);
+        public static readonly Font Small = F("Segoe UI", 8.75f);
+        public static readonly Font Bold = F("Segoe UI Semibold", 9.75f);
+        public static readonly Font H2 = F("Segoe UI Semibold", 12.5f);
+        public static readonly Font H1 = F("Segoe UI Semibold", 16f);
+        public static readonly Font Big = F("Segoe UI Semibold", 26f);
+        public static readonly Font Mono = F("Consolas", 9.5f);
+
+        /// <summary>Police du thème (suit l'échelle forcée des essais).</summary>
+        public static Font F(string family, float size) => new Font(family, size * Scaling.FontBoost);
+
+        /// <summary>Premier fond opaque en remontant les parents : les rangées sont transparentes, et « transparent » se dessine en noir.</summary>
+        public static Color Behind(Control c)
+        {
+            for (var p = c?.Parent; p != null; p = p.Parent)
+                if (p.BackColor.A == 255) return p.BackColor;
+            return Bg;
+        }
 
         public static Color Mix(Color a, Color b, double t)
             => Color.FromArgb((int)(a.R + (b.R - a.R) * t), (int)(a.G + (b.G - a.G) * t), (int)(a.B + (b.B - a.B) * t));
@@ -71,6 +82,7 @@ namespace Rsolve.UI
             MouseLeave += (s, e) => { _hover = false; Invalidate(); };
             GotFocus += (s, e) => Invalidate();
             LostFocus += (s, e) => Invalidate();
+            EnabledChanged += (s, e) => { if (!Enabled) _hover = false; Invalidate(); };
         }
 
         public bool Primary { get => _primary; set { _primary = value; Font = value ? Theme.Bold : Theme.Body; Invalidate(); } }
@@ -79,9 +91,9 @@ namespace Rsolve.UI
         {
             var g = e.Graphics;
             g.SmoothingMode = SmoothingMode.AntiAlias;
-            g.Clear(Parent?.BackColor ?? Theme.Bg);
+            g.Clear(Theme.Behind(this));
             var r = new Rectangle(0, 0, Width - 1, Height - 1);
-            using (var path = Theme.Rounded(r, 7))
+            using (var path = Theme.Rounded(r, Scaling.Px(7)))
             {
                 Color fill, border, text;
                 if (_primary)
@@ -92,14 +104,18 @@ namespace Rsolve.UI
                 }
                 else
                 {
-                    fill = _hover ? Theme.Hover : (Parent?.BackColor ?? Theme.Bg);
+                    fill = _hover ? Theme.Hover : Theme.Mix(Theme.Behind(this), Theme.Surface2, 0.55);
                     // Bord turquoise au survol et quand le bouton a le focus clavier (Tab)
                     border = _hover || Focused ? Theme.Accent : Theme.Line;
                     text = Theme.Text;
                 }
-                if (!Enabled) { fill = Theme.Mix(fill, Theme.Bg, 0.5); text = Theme.Mix(text, Theme.Bg, 0.5); border = Theme.Mix(border, Theme.Bg, 0.5); }
+                if (!Enabled) { fill = Theme.Mix(Theme.Behind(this), Theme.Surface2, 0.35); text = Theme.Mix(Theme.Muted, Theme.Bg, 0.35); border = fill; }
                 using (var b = new SolidBrush(fill)) g.FillPath(b, path);
                 using (var p = new Pen(border)) g.DrawPath(p, path);
+                // Focus clavier bien visible aussi sur un bouton turquoise
+                if (_primary && Focused && ShowFocusCues)
+                    using (var inner = Theme.Rounded(Rectangle.Inflate(r, -3, -3), Scaling.Px(5)))
+                    using (var p = new Pen(Theme.OnAccent)) g.DrawPath(p, inner);
                 TextRenderer.DrawText(g, Text, Font, r, text, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
             }
         }
@@ -130,10 +146,15 @@ namespace Rsolve.UI
                 int h, cwidth = cw;
                 if (c is Label l && l.AutoSize)
                 {
-                    if (apply) l.MaximumSize = new Size(cw, 0);
-                    var p = l.GetPreferredSize(new Size(cw, 0));
+                    var p = LabelSize(l, cw, apply);
                     cwidth = Math.Min(p.Width, cw);
                     h = p.Height;
+                }
+                // Une zone de texte se dit « taille automatique » et ne demanderait qu'une ligne : on garde sa hauteur
+                else if (c is TextBoxBase)
+                {
+                    h = c.Height;
+                    if (!((TextBoxBase)c).Multiline) cwidth = Math.Min(c.Width, cw);
                 }
                 else if (c is VStack || c.AutoSize)
                 {
@@ -147,10 +168,29 @@ namespace Rsolve.UI
                     if (!Stretches(c)) cwidth = Math.Min(c.Width, cw);
                 }
 
-                if (apply) c.SetBounds(Padding.Left + c.Margin.Left, y + c.Margin.Top, cwidth, h);
+                if (apply)
+                {
+                    c.SetBounds(Padding.Left + c.Margin.Left, y + c.Margin.Top, cwidth, h);
+                    // Une pile recalcule sa hauteur quand sa largeur change : c'est la vraie hauteur qui compte
+                    if (c is VStack) h = c.Height;
+                }
                 y += c.Margin.Top + h + c.Margin.Bottom;
             }
             return y + Padding.Bottom;
+        }
+
+        /// <summary>
+        /// Taille d'un texte pour cette largeur. La largeur maximale gardée de l'affichage d'avant (fenêtre plus étroite)
+        /// ne doit pas compter, sinon la hauteur est surestimée et la page se retrouve pleine de trous.
+        /// </summary>
+        static Size LabelSize(Label l, int width, bool apply)
+        {
+            var max = new Size(width, 0);
+            if (l.MaximumSize == max) return l.GetPreferredSize(max);
+            if (apply) { l.MaximumSize = max; return l.GetPreferredSize(max); }
+            var t = TextRenderer.MeasureText(string.IsNullOrEmpty(l.Text) ? " " : l.Text, l.Font, new Size(width - l.Padding.Horizontal, int.MaxValue),
+                TextFormatFlags.WordBreak | (l.UseMnemonic ? 0 : TextFormatFlags.NoPrefix));
+            return new Size(t.Width + l.Padding.Horizontal, t.Height + l.Padding.Vertical);
         }
 
         /// <summary>Conteneurs, tableaux et barres prennent toute la largeur ; boutons et pastilles gardent la leur.</summary>
@@ -192,7 +232,29 @@ namespace Rsolve.UI
         }
 
         public void Add(Control c) => Body.Controls.Add(c);
-        public void Clear() { Body.Controls.Clear(); }
+        public void Clear() => Ui.Empty(Body);
+
+        /// <summary>Fait défiler de tant de pixels (négatif : vers le haut).</summary>
+        public void ScrollBy(int pixels)
+        {
+            var y = Math.Max(0, -AutoScrollPosition.Y + pixels);
+            AutoScrollPosition = new Point(0, y);
+        }
+
+        /// <summary>Amène une carte en haut de l'écran.</summary>
+        public void ScrollTo(Control c)
+        {
+            if (c == null || !Contains(c)) return;
+            var y = c.PointToScreen(Point.Empty).Y - Body.PointToScreen(Point.Empty).Y;
+            AutoScrollPosition = new Point(0, Math.Max(0, y - Scaling.Px(12)));
+        }
+
+        /// <summary>Un clic dans une grande carte ne doit pas faire sauter la page : on ne défile que si le contrôle est hors de l'écran.</summary>
+        protected override Point ScrollToControl(Control activeControl)
+        {
+            var r = RectangleToClient(activeControl.RectangleToScreen(activeControl.ClientRectangle));
+            return ClientRectangle.IntersectsWith(r) ? DisplayRectangle.Location : base.ScrollToControl(activeControl);
+        }
     }
 
     /// <summary>Carte : fond légèrement plus clair, bord fin, coins arrondis.</summary>
@@ -208,8 +270,23 @@ namespace Rsolve.UI
             SetStyle(ControlStyles.UserPaint, true);
         }
 
+        /// <summary>Titre de la carte (sert à la recherche et aux raccourcis « ouvrir la réparation »).</summary>
+        public string Title { get; private set; } = "";
+
+        /// <summary>Entoure la carte de turquoise un instant : « c'est ici ».</summary>
+        public void Flash()
+        {
+            var back = BorderColor;
+            BorderColor = Theme.Accent;
+            Invalidate();
+            var t = new Timer { Interval = 1600 };
+            t.Tick += (s, e) => { t.Dispose(); if (IsDisposed) return; BorderColor = back; Invalidate(); };
+            t.Start();
+        }
+
         public Card(string title, string hint = null) : this()
         {
+            Title = title;
             Controls.Add(Ui.Label(title, Theme.H2));
             if (!string.IsNullOrEmpty(hint)) Controls.Add(Ui.Muted(hint));
         }
@@ -218,8 +295,8 @@ namespace Rsolve.UI
         {
             var g = e.Graphics;
             g.SmoothingMode = SmoothingMode.AntiAlias;
-            g.Clear(Parent?.BackColor ?? Theme.Bg);
-            using (var path = Theme.Rounded(new Rectangle(0, 0, Width - 1, Height - 1), 9))
+            g.Clear(Theme.Behind(this));
+            using (var path = Theme.Rounded(new Rectangle(0, 0, Width - 1, Height - 1), Scaling.Px(9)))
             using (var b = new SolidBrush(BackColor))
             using (var p = new Pen(BorderColor))
             {
@@ -230,7 +307,7 @@ namespace Rsolve.UI
     }
 
     /// <summary>Petite pastille de statut.</summary>
-    public class Pill : Control
+    public class Pill : Control, ISelfScaled
     {
         public Color Fill = Theme.Surface2;
 
@@ -249,14 +326,14 @@ namespace Rsolve.UI
         void Fit()
         {
             var s = TextRenderer.MeasureText(Text, Font);
-            Size = new Size(s.Width + 14, s.Height + 4);
+            Size = new Size(s.Width + Scaling.Px(14), s.Height + Scaling.Px(4));
         }
 
         protected override void OnPaint(PaintEventArgs e)
         {
             var g = e.Graphics;
             g.SmoothingMode = SmoothingMode.AntiAlias;
-            g.Clear(Parent?.BackColor ?? Theme.Bg);
+            g.Clear(Theme.Behind(this));
             using (var path = Theme.Rounded(new Rectangle(0, 0, Width - 1, Height - 1), (Height - 1) / 2))
             using (var b = new SolidBrush(Fill))
                 g.FillPath(b, path);
@@ -290,7 +367,7 @@ namespace Rsolve.UI
         {
             var g = e.Graphics;
             g.SmoothingMode = SmoothingMode.AntiAlias;
-            g.Clear(Parent?.BackColor ?? Theme.Bg);
+            g.Clear(Theme.Behind(this));
             int stroke = Math.Max(8, Width / 12);
             var r = new Rectangle(stroke / 2 + 2, stroke / 2 + 2, Width - stroke - 4, Height - stroke - 4);
             using (var bg = new Pen(Theme.Surface2, stroke))
@@ -299,9 +376,9 @@ namespace Rsolve.UI
                 using (var fg = new Pen(_color, stroke) { StartCap = LineCap.Round, EndCap = LineCap.Round })
                     g.DrawArc(fg, r, 135, Math.Max(1, 270f * _value / 100f));
             var big = _unknown ? "?" : _value + " %";
-            var rect = new Rectangle(0, Height / 2 - 26, Width, 40);
+            var rect = new Rectangle(0, Height / 2 - Scaling.Px(26), Width, Scaling.Px(40));
             TextRenderer.DrawText(g, big, Theme.Big, rect, Theme.Text, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
-            TextRenderer.DrawText(g, _label, Theme.Body, new Rectangle(0, Height / 2 + 12, Width, 22), _unknown ? Theme.Muted : _color,
+            TextRenderer.DrawText(g, _label, Theme.Body, new Rectangle(0, Height / 2 + Scaling.Px(12), Width, Scaling.Px(22)), _unknown ? Theme.Muted : _color,
                 TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
         }
     }
@@ -324,7 +401,7 @@ namespace Rsolve.UI
         {
             var g = e.Graphics;
             g.SmoothingMode = SmoothingMode.AntiAlias;
-            g.Clear(Parent?.BackColor ?? Theme.Bg);
+            g.Clear(Theme.Behind(this));
             using (var path = Theme.Rounded(new Rectangle(0, 0, Width - 1, Height - 1), (Height - 1) / 2))
             using (var b = new SolidBrush(Theme.Surface2)) g.FillPath(b, path);
             var w = (int)((Width - 1) * _ratio);
@@ -349,7 +426,7 @@ namespace Rsolve.UI
         public override Size GetPreferredSize(Size proposed)
         {
             var t = TextRenderer.MeasureText(Text ?? "", Font, Size.Empty, TextFormatFlags.NoPrefix);
-            return new Size(t.Width + 26, Math.Max(20, t.Height + 4));
+            return new Size(t.Width + Scaling.Px(26), Math.Max(Scaling.Px(20), t.Height + Scaling.Px(4)));
         }
 
         protected override void OnTextChanged(EventArgs e) { base.OnTextChanged(e); if (AutoSize) Size = GetPreferredSize(Size.Empty); Invalidate(); }
@@ -362,31 +439,23 @@ namespace Rsolve.UI
         {
             var g = e.Graphics;
             g.SmoothingMode = SmoothingMode.AntiAlias;
-            g.Clear(BackgroundOf(Parent));
-            int s = 15, y = (Height - s) / 2;
+            g.Clear(Theme.Behind(this));
+            int s = Scaling.Px(15), y = (Height - s) / 2;
             var box = new Rectangle(1, y, s, s);
             var accent = Enabled ? Theme.Accent : Theme.Mix(Theme.Accent, Theme.Bg, 0.5);
-            using (var path = Theme.Rounded(box, 4))
+            using (var path = Theme.Rounded(box, Scaling.Px(4)))
             {
                 using (var b = new SolidBrush(Checked ? accent : (_hover ? Theme.Hover : Theme.Surface2))) g.FillPath(b, path);
                 using (var p = new Pen(Checked ? accent : (_hover || Focused ? Theme.Accent : Theme.Line))) g.DrawPath(p, path);
             }
             if (Checked)
             {
-                using (var p = new Pen(Theme.OnAccent, 2f) { StartCap = LineCap.Round, EndCap = LineCap.Round })
-                    g.DrawLines(p, new[] { new Point(box.X + 4, box.Y + 8), new Point(box.X + 7, box.Y + 11), new Point(box.X + 12, box.Y + 4) });
+                using (var p = new Pen(Theme.OnAccent, Scaling.Px(2f)) { StartCap = LineCap.Round, EndCap = LineCap.Round })
+                    g.DrawLines(p, new[] { new PointF(box.X + s * 0.25f, box.Y + s * 0.52f), new PointF(box.X + s * 0.45f, box.Y + s * 0.73f), new PointF(box.X + s * 0.78f, box.Y + s * 0.28f) });
             }
             var color = Enabled ? ForeColor : Theme.Mix(ForeColor, Theme.Bg, 0.5);
-            TextRenderer.DrawText(g, Text, Font, new Rectangle(box.Right + 7, 0, Width - box.Right - 7, Height), color,
+            TextRenderer.DrawText(g, Text, Font, new Rectangle(box.Right + Scaling.Px(7), 0, Width - box.Right - Scaling.Px(7), Height), color,
                 TextFormatFlags.VerticalCenter | TextFormatFlags.Left | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
-        }
-
-        /// <summary>Premier fond opaque en remontant les parents (les rangées sont transparentes).</summary>
-        static Color BackgroundOf(Control c)
-        {
-            for (; c != null; c = c.Parent)
-                if (c.BackColor.A == 255) return c.BackColor;
-            return Theme.Bg;
         }
     }
 
@@ -413,12 +482,31 @@ namespace Rsolve.UI
         protected override void OnFontChanged(EventArgs e)
         {
             base.OnFontChanged(e);
-            ItemHeight = Math.Max(18, TextRenderer.MeasureText("Ag", Font).Height + 4);
+            ItemHeight = Math.Max(Scaling.Px(18), TextRenderer.MeasureText("Ag", Font).Height + Scaling.Px(4));
         }
 
         protected override void OnGotFocus(EventArgs e) { base.OnGotFocus(e); Invalidate(); }
         protected override void OnLostFocus(EventArgs e) { base.OnLostFocus(e); Invalidate(); }
         protected override void OnEnabledChanged(EventArgs e) { base.OnEnabledChanged(e); Invalidate(); }
+
+        /// <summary>
+        /// La molette au-dessus d'une liste fermée changerait le choix sans qu'on s'en rende compte (un disque, une
+        /// partition…) : elle fait défiler la page à la place.
+        /// </summary>
+        protected override void OnMouseWheel(MouseEventArgs e)
+        {
+            if (DroppedDown) { base.OnMouseWheel(e); return; }
+            Wheel.ToPage(this, e);
+        }
+
+        /// <summary>La liste ouverte s'élargit pour montrer les noms en entier.</summary>
+        protected override void OnDropDown(EventArgs e)
+        {
+            int w = Width;
+            foreach (var i in Items) w = Math.Max(w, TextRenderer.MeasureText(GetItemText(i), Font).Width + SystemInformation.VerticalScrollBarWidth + Scaling.Px(8));
+            DropDownWidth = Math.Min(w, Scaling.Px(700));
+            base.OnDropDown(e);
+        }
 
         protected override void OnDrawItem(DrawItemEventArgs e)
         {
@@ -450,7 +538,7 @@ namespace Rsolve.UI
                     g.SmoothingMode = SmoothingMode.AntiAlias;
                     int cx = btn.X + btn.Width / 2, cy = btn.Y + btn.Height / 2;
                     using (var p = new Pen(Enabled ? Theme.Text : Theme.Muted, 1.6f) { StartCap = LineCap.Round, EndCap = LineCap.Round })
-                        g.DrawLines(p, new[] { new Point(cx - 4, cy - 2), new Point(cx, cy + 2), new Point(cx + 4, cy - 2) });
+                        g.DrawLines(p, new[] { new PointF(cx - Scaling.Px(4f), cy - Scaling.Px(2f)), new PointF(cx, cy + Scaling.Px(2f)), new PointF(cx + Scaling.Px(4f), cy - Scaling.Px(2f)) });
                 }
             }
             catch { }
@@ -487,7 +575,7 @@ namespace Rsolve.UI
                 BackColor = Color.Transparent,
                 Margin = new Padding(0, 4, 0, 4),
             };
-            t.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, labelWidth));
+            t.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, Scaling.Px(labelWidth)));
             t.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
             foreach (var kv in rows)
             {
@@ -502,7 +590,8 @@ namespace Rsolve.UI
 
         public static void Fill(DataGridView g, int maxRows = 40)
         {
-            g.Height = g.ColumnHeadersHeight + Math.Min(g.Rows.Count, maxRows) * g.RowTemplate.Height + 3;
+            var rows = Math.Min(Math.Max(1, g.Rows.Count), maxRows);
+            g.Height = g.ColumnHeadersHeight + rows * g.RowTemplate.Height + 3;
         }
 
         public static FlowLayoutPanel Row(params Control[] controls)
@@ -514,15 +603,35 @@ namespace Rsolve.UI
                 AutoSizeMode = AutoSizeMode.GrowAndShrink,
                 WrapContents = true,
                 BackColor = Color.Transparent,
-                Margin = new Padding(0, 4, 0, 4),
+                Margin = new Padding(0, 2, 0, 2),
             };
+            f.ControlAdded += (s, e) => Align(e.Control);
             f.Controls.AddRange(controls);
             return f;
         }
 
+        /// <summary>Dans une rangée, libellés, champs et boutons sont centrés sur la même ligne.</summary>
+        static void Align(Control c)
+        {
+            if (!(c is Label || c is TextBoxBase || c is ButtonBase || c is ComboBox || c is Pill)) return;
+            c.Anchor = AnchorStyles.None;
+            c.Margin = new Padding(c.Margin.Left, 3, Math.Max(c.Margin.Right, 6), 3);
+        }
+
+        /// <summary>Vide un conteneur en libérant ce qu'il contenait (sinon chaque « Actualiser » garde des poignées Windows).</summary>
+        public static void Empty(Control container)
+        {
+            var old = new List<Control>();
+            foreach (Control c in container.Controls) old.Add(c);
+            container.SuspendLayout();
+            container.Controls.Clear();
+            foreach (var c in old) c.Dispose();
+            container.ResumeLayout(true);
+        }
+
         public static DataGridView Grid()
         {
-            var g = new DataGridView
+            var g = new DarkGrid
             {
                 BackgroundColor = Theme.Surface,
                 BorderStyle = BorderStyle.None,
@@ -555,33 +664,13 @@ namespace Rsolve.UI
             return g;
         }
 
-        public static TextBox Console()
-        {
-            return new TextBox
-            {
-                Multiline = true,
-                ReadOnly = true,
-                ScrollBars = ScrollBars.Vertical,
-                BackColor = Theme.Bg,
-                ForeColor = Theme.Muted,
-                BorderStyle = BorderStyle.FixedSingle,
-                Font = Theme.Mono,
-                Height = 220,
-                WordWrap = true,
-            };
-        }
+        /// <summary>Journal d'une opération : se remplit ligne par ligne, clic droit pour copier ou enregistrer.</summary>
+        public static LogBox Console() => new LogBox();
 
-        public static TextBox Input(string placeholder = "")
-        {
-            return new TextBox
-            {
-                BackColor = Theme.Surface2,
-                ForeColor = Theme.Text,
-                BorderStyle = BorderStyle.FixedSingle,
-                Font = Theme.Body,
-                Width = 240,
-            };
-        }
+        public static TextBox Input(string placeholder = "") => new DarkTextBox { Width = 240, Placeholder = placeholder };
+
+        /// <summary>Zone de texte sur plusieurs lignes (notes).</summary>
+        public static TextBox Notes(int height = 110) => new DarkTextBox { Multiline = true, Height = height, ScrollBars = ScrollBars.Vertical, AcceptsReturn = true };
 
         public static CheckBox Check(string text, bool on = false)
         {
@@ -618,14 +707,14 @@ namespace Rsolve.UI
             t.Popup += (s, e) =>
             {
                 var text = t.GetToolTip(e.AssociatedControl) ?? "";
-                var size = TextRenderer.MeasureText(text, Theme.Small, new Size(420, 0), TextFormatFlags.WordBreak);
-                e.ToolTipSize = new Size(Math.Min(440, size.Width + 20), size.Height + 14);
+                var size = TextRenderer.MeasureText(text, Theme.Small, new Size(Scaling.Px(420), 0), TextFormatFlags.WordBreak);
+                e.ToolTipSize = new Size(Math.Min(Scaling.Px(440), size.Width + Scaling.Px(20)), size.Height + Scaling.Px(14));
             };
             t.Draw += (s, e) =>
             {
                 using (var b = new SolidBrush(Theme.Surface2)) e.Graphics.FillRectangle(b, e.Bounds);
                 using (var p = new Pen(Theme.Line)) e.Graphics.DrawRectangle(p, new Rectangle(e.Bounds.X, e.Bounds.Y, e.Bounds.Width - 1, e.Bounds.Height - 1));
-                var r = new Rectangle(e.Bounds.X + 10, e.Bounds.Y + 7, e.Bounds.Width - 20, e.Bounds.Height - 14);
+                var r = new Rectangle(e.Bounds.X + Scaling.Px(10), e.Bounds.Y + Scaling.Px(7), e.Bounds.Width - Scaling.Px(20), e.Bounds.Height - Scaling.Px(14));
                 TextRenderer.DrawText(e.Graphics, e.ToolTipText, Theme.Small, r, Theme.Text, TextFormatFlags.WordBreak | TextFormatFlags.Left);
             };
             return t;

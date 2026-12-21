@@ -16,7 +16,7 @@ namespace Rsolve.Modules
     public class WinPEModule : ModuleView
     {
         readonly ScrollPage _page = new ScrollPage();
-        readonly TextBox _console = Ui.Console();
+        readonly LogBox _console = Ui.Console();
 
         public override string Title => Env.IsWinPE ? "Outils WinPE" : "Clé WinPE";
 
@@ -45,14 +45,14 @@ namespace Rsolve.Modules
                 _page.Add(Ui.Muted("Outils pratiques dans WinPE, où il n'y a ni bureau ni explorateur."));
                 var basics = new Card("Outils de base");
                 basics.Controls.Add(Ui.Row(
-                    Tool("Invite de commandes", () => Runner.Open(Runner.Sys("cmd.exe"))),
-                    Tool("Bloc-notes (sert aussi d'explorateur : Fichier > Ouvrir)", () => Runner.Open(Runner.Sys("notepad.exe"))),
-                    Tool("Éditeur du registre", () => Runner.Open(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "regedit.exe"))),
+                    Tool("Invite de commandes", () => Runner.Tool(Runner.Sys("cmd.exe"))),
+                    Tool("Bloc-notes (sert aussi d'explorateur : Fichier > Ouvrir)", () => Runner.Tool(Runner.Sys("notepad.exe"))),
+                    Tool("Éditeur du registre", () => Runner.Tool(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "regedit.exe"))),
                     Tool("Clavier AZERTY", () => Run(Runner.Sys("wpeutil.exe"), "SetKeyboardLayout 040c:0000040c")),
                     Tool("Démarrer le réseau", () => Run(Runner.Sys("wpeutil.exe"), "InitializeNetwork"))));
                 basics.Controls.Add(Ui.Row(
-                    Tool("Redémarrer", () => { if (Dialogs.Confirm(FindForm(), "Redémarrer le PC ?")) Runner.Open(Runner.Sys("wpeutil.exe"), "reboot"); }),
-                    Tool("Éteindre", () => { if (Dialogs.Confirm(FindForm(), "Éteindre le PC ?")) Runner.Open(Runner.Sys("wpeutil.exe"), "shutdown"); })));
+                    Tool("Redémarrer", () => { if (Dialogs.Confirm(FindForm(), "Redémarrer le PC ?")) Runner.Tool(Runner.Sys("wpeutil.exe"), "reboot"); }),
+                    Tool("Éteindre", () => { if (Dialogs.Confirm(FindForm(), "Éteindre le PC ?")) Runner.Tool(Runner.Sys("wpeutil.exe"), "shutdown"); })));
                 _page.Add(basics);
             }
 
@@ -91,7 +91,7 @@ namespace Rsolve.Modules
             return b;
         }
 
-        void Log(string s) => Safe(() => _console.AppendText(s + Environment.NewLine));
+        void Log(string s) => _console.Line(s);
 
         void Run(string exe, string args)
         {
