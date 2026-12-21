@@ -46,6 +46,26 @@ jobs:
           path: ${{ runner.temp }}/autotest.txt
           retention-days: 7
 
+      # Images de chaque écran, pour relire l'interface sans PC sous la main.
+      # « [captures] » dans le message du commit : elles sont aussi écrites dans le journal (zip en Base64).
+      - name: Captures des écrans
+        if: contains(github.event.head_commit.message, '[captures]')
+        timeout-minutes: 15
+        shell: pwsh
+        run: |
+          $exe = Resolve-Path "src/RsolveBoiteAOutils/bin/Release/net48/RsolveBoiteAOutils.exe"
+          foreach ($e in '1', '1.5') {
+            $dir = Join-Path $env:RUNNER_TEMP "captures-$e"
+            Start-Process -FilePath $exe -ArgumentList "--captures", "`"$dir`"", $e -Wait
+          }
+          $zip = Join-Path $env:RUNNER_TEMP "captures.zip"
+          Compress-Archive -Path (Join-Path $env:RUNNER_TEMP "captures-*") -DestinationPath $zip -Force
+          Write-Host "Taille : $((Get-Item $zip).Length)"
+          Write-Host "DEBUT-CAPTURES"
+          $b = [Convert]::ToBase64String([IO.File]::ReadAllBytes($zip))
+          for ($i = 0; $i -lt $b.Length; $i += 8000) { Write-Host $b.Substring($i, [Math]::Min(8000, $b.Length - $i)) }
+          Write-Host "FIN-CAPTURES"
+
       - uses: actions/upload-artifact@v4
         with:
           name: RsolveBoiteAOutils-test

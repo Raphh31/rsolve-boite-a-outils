@@ -253,6 +253,12 @@ namespace Rsolve.UI
             _items.Add((title, factory, b));
         }
 
+        /// <summary>Titres des écrans, dans l'ordre du menu.</summary>
+        public IEnumerable<string> Titles => _items.Select(i => i.title);
+
+        /// <summary>Écran affiché en ce moment.</summary>
+        public ModuleView ActiveView => _active != null && _views.TryGetValue(_active, out var v) ? v : null;
+
         /// <summary>Ouvre un module par son titre (depuis un autre module : « ouvrir la Sauvegarde »…). Faux s'il n'existe pas ici.</summary>
         public bool Open(string title)
         {

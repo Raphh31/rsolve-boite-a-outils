@@ -1,0 +1,77 @@
+using System;
+using System.Diagnostics;
+using System.Drawing;
+using System.Drawing.Imaging;
+using System.IO;
+using System.Linq;
+using System.Threading;
+using System.Windows.Forms;
+using Rsolve.Core;
+using Rsolve.UI;
+
+namespace Rsolve
+{
+    /// <summary>
+    /// « RsolveBoiteAOutils.exe --captures dossier [échelle] » : ouvre chaque écran et l'enregistre en image.
+    /// Sert à relire l'interface sans PC sous la main (GitHub) et à illustrer le README. Lectures seulement.
+    /// L'échelle (1.25, 1.5…) imite un écran réglé à 125 ou 150 % dans Windows.
+    /// </summary>
+    static class Captures
+    {
+        public static int Run(string dir)
+        {
+            Directory.CreateDirectory(dir);
+            int n = 0;
+            using (var f = new MainForm())
+            {
+                f.StartPosition = FormStartPosition.Manual;
+                f.Location = new Point(0, 0);
+                f.Show();
+                Pump(1500);
+                foreach (var title in f.Titles.ToList())
+                {
+                    try
+                    {
+                        f.Open(title);
+                        Pump(title == "Bilan" ? 15000 : 6000);
+                        n++;
+                        var name = n.ToString("00") + "_" + Env.SafeFileName(title);
+                        Save(f, Path.Combine(dir, name + ".png"));
+                        // Page entière (ce qu'on voit en faisant défiler), si elle dépasse la fenêtre
+                        var body = Find(f.ActiveView);
+                        if (body != null && body.Height > f.ClientSize.Height + 40)
+                            Save(body, Path.Combine(dir, name + "_page.png"), 3200);
+                    }
+                    catch (Exception ex) { File.AppendAllText(Path.Combine(dir, "erreurs.txt"), title + " : " + ex + Environment.NewLine); }
+                }
+            }
+            return 0;
+        }
+
+        static VStack Find(Control c)
+        {
+            if (c == null) return null;
+            if (c is ScrollPage p) return p.Body;
+            return c.Controls.Cast<Control>().Select(Find).FirstOrDefault(x => x != null);
+        }
+
+        static void Pump(int ms)
+        {
+            var sw = Stopwatch.StartNew();
+            while (sw.ElapsedMilliseconds < ms) { Application.DoEvents(); Thread.Sleep(15); }
+        }
+
+        static void Save(Control c, string file, int maxHeight = 10000)
+        {
+            int w = Math.Max(1, c.Width), h = Math.Max(1, c.Height);
+            using (var bmp = new Bitmap(w, h))
+            {
+                c.DrawToBitmap(bmp, new Rectangle(0, 0, w, h));
+                if (h > maxHeight)
+                    using (var cut = bmp.Clone(new Rectangle(0, 0, w, maxHeight), PixelFormat.Format24bppRgb)) cut.Save(file, ImageFormat.Png);
+                else
+                    using (var rgb = bmp.Clone(new Rectangle(0, 0, w, h), PixelFormat.Format24bppRgb)) rgb.Save(file, ImageFormat.Png);
+            }
+        }
+    }
+}

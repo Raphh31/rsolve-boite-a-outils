@@ -25,6 +25,17 @@ namespace Rsolve
                 Environment.Exit(failed);
                 return failed;
             }
+            // Images de chaque écran (relecture de l'interface, README) : lectures seulement
+            var shots = Array.FindIndex(args ?? new string[0], a => string.Equals(a, "--captures", StringComparison.OrdinalIgnoreCase));
+            if (shots >= 0)
+            {
+                if (!Env.IsWinPE) Application.EnableVisualStyles();
+                Application.SetCompatibleTextRenderingDefault(false);
+                DarkWindows.EnableForApp();
+                var code = Captures.Run(shots + 1 < args.Length ? args[shots + 1] : Path.Combine(Env.DataDir("Config"), "captures"));
+                Environment.Exit(code);
+                return code;
+            }
             // Après une mise à jour : supprime l'ancienne version renommée
             if (!Env.IsWinPE) RsolvePilotes.Services.UpdateService.CleanupAfterUpdate();
             // Dans WinPE, les styles visuels font planter certaines applis WinForms : on les garde pour Windows
