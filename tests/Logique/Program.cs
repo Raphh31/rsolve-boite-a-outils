@@ -35,6 +35,7 @@ namespace Rsolve.Tests
             Run("Firmwares SSD", Firmware);
             Run("Santé des disques", Health);
             Run("Test de vitesse : avis", Speed);
+            Run("Test de surface : conclusion", Surface);
             Run("Règles de sécurité", Safety);
             Run("Fiches clients", Clients);
             Run("Bilans : comparaison avant / après", Compare);
@@ -528,6 +529,22 @@ namespace Rsolve.Tests
             Check(SpeedTest.Verdict(new DiskInfo { Bus = "SATA", IsSsd = true }, L(250)).level == HealthLevel.Caution, "SSD SATA bridé");
             Check(SpeedTest.Verdict(new DiskInfo { Bus = "USB" }, L(35)).level == HealthLevel.Caution, "USB 2");
             Check(SpeedTest.Verdict(new DiskInfo { Bus = "SATA", IsHdd = true }, L(150)).level == HealthLevel.Good, "disque dur normal");
+        }
+
+        static void Surface()
+        {
+            (HealthLevel level, string text) V(int fast, int slow, int verySlow, int bad, long total, bool quick = false)
+                => SurfaceRules.Verdict(new[] { 0, fast, 0, slow, verySlow, bad }, fast + slow + verySlow + bad, total, quick);
+            Check(V(1000, 0, 0, 0, 1000).level == HealthLevel.Good, "test complet sans défaut : bon");
+            Check(V(30, 0, 0, 0, 1000).level == HealthLevel.Unknown && V(30, 0, 0, 0, 1000).text.Contains("3 %"), "test arrêté à 3 % : jamais « bon état »");
+            Check(V(1, 0, 0, 0, 1000000).text.Contains("moins de 1 %"), "test à peine commencé");
+            Check(V(30, 0, 0, 1, 1000).level == HealthLevel.Bad, "zone illisible, même sur un test partiel : abîmé");
+            Check(V(1000000, 200, 5, 0, 1000205).level == HealthLevel.Good, "200 blocs lents sur un million : normal");
+            Check(V(3800, 200, 0, 0, 4000, true).level == HealthLevel.Caution, "200 blocs lents sur 4 000 : à surveiller");
+            Check(V(4000, 0, 0, 0, 4000, true).text.Contains("échantillon"), "test rapide : le dit");
+            Check(SurfaceRules.Verdict(new int[6], 0, 1000, false).level == HealthLevel.Unknown, "rien lu : pas de conclusion");
+            Check(SurfaceRules.StateOf(false, 1) == 5 && SurfaceRules.StateOf(true, 10) == 1 && SurfaceRules.StateOf(true, 200) == 3 && SurfaceRules.StateOf(true, 900) == 4, "états d'un bloc");
+            Check(SurfaceRules.IsGone(1167) && SurfaceRules.IsGone(21) && !SurfaceRules.IsGone(23) && !SurfaceRules.IsGone(1117) && !SurfaceRules.IsGone(0), "débranché (1167) n'est pas illisible (23, 1117)");
         }
 
         static void Safety()

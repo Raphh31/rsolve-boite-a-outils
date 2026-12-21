@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Drawing;
 using System.IO;
+using System.Linq;
 using System.Runtime.InteropServices;
 using System.Text;
 using System.Threading;
@@ -212,6 +213,33 @@ namespace Rsolve.UI
                 e.SortResult = a.CompareTo(b);
                 e.Handled = true;
             };
+        }
+
+        /// <summary>
+        /// Vrai si les colonnes respectent les largeurs demandées (FillWeight). Un tableau passé par une largeur minuscule
+        /// (page pas encore affichée) les met toutes à égalité, et Windows Forms ne revient pas en arrière tout seul.
+        /// </summary>
+        public bool WeightsRespected
+        {
+            get
+            {
+                var cols = Columns.Cast<DataGridViewColumn>().Where(c => c.Visible && c.InheritedAutoSizeMode == DataGridViewAutoSizeColumnMode.Fill).ToList();
+                if (cols.Count < 2) return true;
+                double weights = cols.Sum(c => c.FillWeight), width = cols.Sum(c => c.Width);
+                return cols.All(c => c.Width <= c.MinimumWidth || Math.Abs(c.Width - width * c.FillWeight / weights) <= Math.Max(12, width * 0.03));
+            }
+        }
+
+        protected override void OnSizeChanged(EventArgs e)
+        {
+            base.OnSizeChanged(e);
+            if (Width < 200 || WeightsRespected) return;
+            foreach (var c in Columns.Cast<DataGridViewColumn>().ToList())
+            {
+                var w = c.FillWeight;
+                c.FillWeight = w + 1;
+                c.FillWeight = w;
+            }
         }
 
         protected override void OnMouseWheel(MouseEventArgs e)

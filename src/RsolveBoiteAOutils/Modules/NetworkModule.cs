@@ -117,7 +117,7 @@ namespace Rsolve.Modules
                 _adapters.Controls.Add(Ui.KeyValues(new[]
                 {
                     new KeyValuePair<string, string>("Carte", n.Description),
-                    new KeyValuePair<string, string>("Vitesse", n.Speed > 0 ? (n.Speed / 1_000_000) + " Mb/s" : "?"),
+                    new KeyValuePair<string, string>("Vitesse", n.Speed >= 1_000_000_000 ? (n.Speed / 1e9).ToString("0.#") + " Gb/s" : n.Speed > 0 ? (n.Speed / 1_000_000) + " Mb/s" : "?"),
                     new KeyValuePair<string, string>("Adresse MAC", string.Join(":", n.GetPhysicalAddress().GetAddressBytes().Select(b => b.ToString("X2")))),
                     new KeyValuePair<string, string>("Adresse IP", string.Join(", ", ipv4)),
                     new KeyValuePair<string, string>("Passerelle (box)", gw.Count > 0 ? string.Join(", ", gw) : "aucune"),

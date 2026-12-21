@@ -67,7 +67,7 @@ namespace Rsolve.Modules
             _grid.Columns.Add("date", "Installé le");
             _grid.Columns[0].FillWeight = 220;
             _grid.Columns[1].FillWeight = 140;
-            _grid.Columns[2].FillWeight = 80;
+            _grid.Columns[2].FillWeight = 90;
             _grid.Columns[3].FillWeight = 60;
             _grid.Columns[4].FillWeight = 70;
             card.Controls.Add(_grid);

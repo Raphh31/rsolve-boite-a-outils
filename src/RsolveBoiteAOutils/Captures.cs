@@ -36,6 +36,8 @@ namespace Rsolve
                     {
                         f.Open(title);
                         Pump(title == "Bilan" ? 12000 : 3000);
+                        foreach (var g in Grids(f.ActiveView).Where(g => g.Width > 0 && !g.WeightsRespected))
+                            File.AppendAllText(Path.Combine(dir, "erreurs.txt"), title + " : largeurs de colonnes ignorées (" + string.Join(", ", g.Columns.Cast<DataGridViewColumn>().Select(c => c.HeaderText + " " + c.Width + "/" + c.FillWeight)) + ")" + Environment.NewLine);
                         n++;
                         var name = n.ToString("00") + "_" + Env.SafeFileName(title);
                         Save(f, Path.Combine(dir, name + ".png"));
@@ -49,6 +51,9 @@ namespace Rsolve
             }
             return 0;
         }
+
+        static System.Collections.Generic.IEnumerable<DarkGrid> Grids(Control c)
+            => c == null ? new DarkGrid[0] : c.Controls.Cast<Control>().SelectMany(x => x is DarkGrid g ? new[] { g } : Grids(x));
 
         static VStack Find(Control c)
         {
