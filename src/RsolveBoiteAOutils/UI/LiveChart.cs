@@ -91,9 +91,10 @@ namespace Rsolve.UI
                 foreach (var s in _series)
                     foreach (var v in s.Values)
                         if (v.HasValue && v.Value > max) max = v.Value;
-                max = NiceMax(max * 1.1f);
+                max = max > 0 ? NiceMax(max * 1.1f) : 0;
             }
-            if (max <= 0) max = 1;
+            bool empty = !_series.Any(s => s.Values.Any(v => v.HasValue));
+            if (max <= 0) max = 100;
 
             using (var grid = new Pen(Theme.Mix(Theme.Surface, Theme.Line, 0.7)))
             {
@@ -120,6 +121,7 @@ namespace Rsolve.UI
                 }
                 Draw(g, s.Color, pts);
             }
+            if (empty) TextRenderer.DrawText(g, "Pas de mesure", Theme.Small, plot, Theme.Muted, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
         }
 
         static void Draw(Graphics g, Color c, List<PointF> pts)
