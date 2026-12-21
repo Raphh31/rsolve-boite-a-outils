@@ -206,8 +206,15 @@ namespace Rsolve.UI
 
         protected override void OnLayout(LayoutEventArgs e)
         {
-            var h = Measure(ClientSize.Width, true);
-            if (AutoHeight && Dock != DockStyle.Fill && Height != h) Height = h;
+            // Grandir peut faire apparaître la barre de défilement de la page, donc réduire notre largeur pendant ce calcul.
+            // Windows Forms ignore alors la demande de recalcul (on est déjà dedans) : sans cette boucle, les cartes dépassent à droite.
+            for (int i = 0; i < 3; i++)
+            {
+                var width = ClientSize.Width;
+                var h = Measure(width, true);
+                if (AutoHeight && Dock != DockStyle.Fill && Height != h) Height = h;
+                if (ClientSize.Width == width) break;
+            }
         }
 
         protected override void OnControlAdded(ControlEventArgs e)

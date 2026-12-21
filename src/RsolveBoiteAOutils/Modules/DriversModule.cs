@@ -95,6 +95,7 @@ namespace Rsolve.Modules
             _page.Add(list);
 
             var hw = new Card("Carte graphique, chipset et carte mère");
+            _checks.Controls.Add(Ui.Muted("Se remplit après l'analyse : version installée, dernière version et lien direct vers le fabricant."));
             hw.Controls.Add(_checks);
             _page.Add(hw);
 

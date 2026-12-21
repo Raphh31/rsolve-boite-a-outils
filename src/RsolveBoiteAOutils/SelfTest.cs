@@ -53,16 +53,16 @@ namespace Rsolve
             }
             Test("Bilan complet", () => { var all = PcChecks.All(out var pc); return all.Count + " point(s) · " + Check.Headline(all) + " · " + pc; }, 180);
 
-            // Pilotes et périphériques
-            Test("Pilotes installés", () => InstalledDriverService.GetAll().Count + " pilote(s)");
-            Test("Périphériques sans pilote", () => MissingDeviceService.GetMissing().Count + " périphérique(s)");
-            foreach (DeviceKind k in Enum.GetValues(typeof(DeviceKind)))
+            // Pilotes et périphériques (modules absents de WinPE)
+            if (!Env.IsWinPE) Test("Pilotes installés", () => InstalledDriverService.GetAll().Count + " pilote(s)");
+            if (!Env.IsWinPE) Test("Périphériques sans pilote", () => MissingDeviceService.GetMissing().Count + " périphérique(s)");
+            foreach (DeviceKind k in Env.IsWinPE ? new DeviceKind[0] : Enum.GetValues(typeof(DeviceKind)))
             {
                 var kind = k;
                 Test("Diagnostic : " + DeviceRules.Label(kind), () => { var d = DeviceRepairService.Diagnose(kind); return (d.Ok ? "OK" : "problème") + ", " + d.Devices.Count + " périphérique(s)"; }, 90);
             }
-            Test("Garde-fou pilotes : sorties son", () => DriverGuard.ActiveOutputs() + " sortie(s) active(s)");
-            Test("Garde-fou pilotes : état d'un périphérique", () =>
+            if (!Env.IsWinPE) Test("Garde-fou pilotes : sorties son", () => DriverGuard.ActiveOutputs() + " sortie(s) active(s)");
+            if (!Env.IsWinPE) Test("Garde-fou pilotes : état d'un périphérique", () =>
             {
                 var d = InstalledDriverService.GetAll().FirstOrDefault(x => x.DeviceId.Length > 0);
                 if (d == null) return "aucun périphérique";
@@ -82,7 +82,7 @@ namespace Rsolve
                 return string.Join(", ", p) + " · dossiers hors emplacements : " + BackupJob.UnusualFolders(root, p).Count;
             });
             Test("Logiciels installés", () => BackupJob.InstalledApps().Count + " logiciel(s)");
-            Test("Programmes au démarrage", () => StartupModule.ReadAll().Count + " entrée(s)");
+            if (!Env.IsWinPE) Test("Programmes au démarrage", () => StartupModule.ReadAll().Count + " entrée(s)");
 
             // Rapports (construits en mémoire, rien n'est rangé dans les fiches)
             Test("Rapport d'intervention", () =>
@@ -124,7 +124,7 @@ namespace Rsolve
                     return ActionIndex.All.Count + " action(s)";
                 }
             }, 120, ui: true);
-            Test("Ouverture sans droits administrateur (via le Bureau)", () =>
+            if (!Env.IsWinPE) Test("Ouverture sans droits administrateur (via le Bureau)", () =>
             {
                 var flag = Path.Combine(Env.DataDir("Config"), "essai-bureau.txt");
                 try { File.Delete(flag); } catch { }
@@ -147,7 +147,7 @@ namespace Rsolve
             }, ui: true);
 
             // Internet : informatif seulement (le réseau de la machine de test peut manquer)
-            Test("Analyse des pilotes (Windows Update + Catalogue)", () =>
+            if (!Env.IsWinPE) Test("Analyse des pilotes (Windows Update + Catalogue)", () =>
             {
                 var r = new Engine().Analyse((a, b) => { }, s => { });
                 var risky = r.Updates.Count(u => u.IsSensitive);

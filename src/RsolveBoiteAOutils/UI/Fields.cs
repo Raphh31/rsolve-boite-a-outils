@@ -16,7 +16,7 @@ namespace Rsolve.UI
     {
         [DllImport("user32.dll")] static extern IntPtr GetWindowDC(IntPtr hwnd);
         [DllImport("user32.dll")] static extern int ReleaseDC(IntPtr hwnd, IntPtr dc);
-        const int WM_PAINT = 0x000F, WM_NCPAINT = 0x0085;
+        const int WM_PAINT = 0x000F, WM_NCPAINT = 0x0085, WM_PRINTCLIENT = 0x0318;
 
         /// <summary>Texte gris affiché quand le champ est vide.</summary>
         public string Placeholder = "";
@@ -34,10 +34,10 @@ namespace Rsolve.UI
         protected override void OnTextChanged(EventArgs e) { base.OnTextChanged(e); if (Placeholder.Length > 0 && TextLength <= 1) Invalidate(); }
 
         /// <summary>L'aide grise de Windows est presque invisible sur fond sombre : on la dessine dans la couleur du thème.</summary>
-        void DrawPlaceholder()
+        void DrawPlaceholder(Graphics target = null)
         {
             if (TextLength > 0 || string.IsNullOrEmpty(Placeholder) || Multiline) return;
-            using (var g = CreateGraphics())
+            using (var g = target ?? CreateGraphics())
                 TextRenderer.DrawText(g, Placeholder, Font, new Rectangle(Scaling.Px(1), 0, ClientSize.Width - 2, ClientSize.Height), Theme.Muted, TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis);
         }
 
@@ -52,6 +52,7 @@ namespace Rsolve.UI
         {
             base.WndProc(ref m);
             if (m.Msg == WM_PAINT) DrawPlaceholder();
+            if (m.Msg == WM_PRINTCLIENT && m.WParam != IntPtr.Zero) DrawPlaceholder(Graphics.FromHdc(m.WParam));   // captures d'écran
             if (m.Msg == WM_NCPAINT || m.Msg == WM_PAINT) Border();
         }
 

@@ -88,6 +88,13 @@ jobs:
           Get-Volume | Where-Object FileSystemLabel -in 'WINPE', 'RSOLVE' | Format-Table DriveLetter, FileSystemLabel, FileSystem, Size | Out-String | Write-Host
           Get-Volume | Where-Object FileSystemLabel -in 'WINPE', 'RSOLVE' | ForEach-Object { Get-ChildItem "$($_.DriveLetter):\" -Recurse -Depth 2 -ErrorAction SilentlyContinue | Select-Object -First 25 FullName, Length | Format-Table -AutoSize | Out-String -Width 160 | Write-Host }
 
+      # « [vm] » avec « [winpe] » : la clé démarre dans une machine virtuelle, avec un faux PC client, et l'appli s'y teste elle-même
+      - name: Clé WinPE démarrée dans une machine virtuelle
+        if: ${{ !cancelled() && contains(github.event.head_commit.message, '[winpe]') && contains(github.event.head_commit.message, '[vm]') }}
+        timeout-minutes: 80
+        shell: pwsh
+        run: ./.github/scripts/essai-winpe.ps1 -Vhd (Join-Path $env:RUNNER_TEMP 'cle.vhdx')
+
       # Images de chaque écran, pour relire l'interface sans PC sous la main.
       # « [captures] » dans le message du commit : elles sont aussi écrites dans le journal (zip en Base64).
       - name: Captures des écrans
