@@ -23,6 +23,7 @@ namespace Rsolve.Disks
         public bool IsBoot;              // contient le Windows en cours
         public bool IsSystem;            // partition de démarrage (EFI / active)
         public bool IsHidden;
+        public bool IsActive;            // MBR : partition sur laquelle le BIOS démarre
         public bool IsUnallocated;       // zone libre (pas une vraie partition)
         public ManagementObject Wmi;
 
@@ -42,6 +43,7 @@ namespace Rsolve.Disks
         public bool IsOffline;
         public bool IsReadOnly;
         public string Bus = "";
+        public string Identity = "";     // identifiant GPT ou signature MBR (le même sur un disque et son clone)
         public List<PartInfo> Parts = new List<PartInfo>();
         public bool HoldsWindows => IsBoot || IsSystem;
     }
@@ -71,6 +73,7 @@ namespace Rsolve.Disks
                     IsSystem = Wmi.Str(d, "IsSystem") == "True",
                     IsOffline = Wmi.Str(d, "IsOffline") == "True",
                     IsReadOnly = Wmi.Str(d, "IsReadOnly") == "True",
+                    Identity = style == 2 ? Wmi.Str(d, "Guid") : style == 1 ? Wmi.Str(d, "Signature") : "",
                     Bus = bus == 17 ? "NVMe" : bus == 11 ? "SATA" : bus == 7 ? "USB" : bus == 8 ? "RAID" : "",
                 });
             }
@@ -91,6 +94,7 @@ namespace Rsolve.Disks
                     IsBoot = Wmi.Str(p, "IsBoot") == "True",
                     IsSystem = Wmi.Str(p, "IsSystem") == "True",
                     IsHidden = Wmi.Str(p, "IsHidden") == "True",
+                    IsActive = Wmi.Str(p, "IsActive") == "True",
                     Kind = KindOf(Wmi.Str(p, "GptType"), (int)(Wmi.Long(p, "MbrType") ?? 0)),
                     Wmi = p,
                 };
@@ -184,6 +188,27 @@ namespace Rsolve.Disks
             {
                 RsolvePilotes.Infra.SecureTemp.Delete(dir);
             }
+        }
+
+        /// <summary>Vrai si une partition du disque contient un Windows (dans WinPE, il n'est ni « boot » ni « system »).</summary>
+        public static bool HasWindows(DiskLayout d)
+            => d.HoldsWindows || d.Parts.Any(p => p.Letter != '\0' && File.Exists(p.Letter + @":\Windows\System32\config\SYSTEM"));
+
+        /// <summary>
+        /// Windows éteint avec le « démarrage rapide » ou en veille prolongée : hiberfil.sys commence par « HIBR ». Son système
+        /// de fichiers est figé, le modifier (réduire, agrandir, réparer) peut l'abîmer.
+        /// </summary>
+        public static bool IsHibernated(string root)
+        {
+            try
+            {
+                using (var f = new FileStream(root.TrimEnd('\\') + @"\hiberfil.sys", FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
+                {
+                    var b = new byte[4];
+                    return f.Read(b, 0, 4) == 4 && Encoding.ASCII.GetString(b).ToUpperInvariant() == "HIBR";
+                }
+            }
+            catch { return false; }
         }
 
         /// <summary>

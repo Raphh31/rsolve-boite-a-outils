@@ -46,6 +46,8 @@ namespace Rsolve
             Test("Bilan : disques", () => Describe(PcChecks.Disks(disks)));
             foreach (var m in typeof(PcChecks).GetMethods(BindingFlags.Public | BindingFlags.Static)
                          .Where(m => m.GetParameters().Length == 0 && (m.ReturnType == typeof(Check) || typeof(IEnumerable<Check>).IsAssignableFrom(m.ReturnType)))
+                         // Dans WinPE, seulement les points que le Bilan y vérifie
+                         .Where(m => !Env.IsWinPE || new[] { "Disks", "FreeSpace", "BitLocker", "Battery" }.Contains(m.Name))
                          .OrderBy(m => m.Name))
             {
                 var method = m;
@@ -53,16 +55,16 @@ namespace Rsolve
             }
             Test("Bilan complet", () => { var all = PcChecks.All(out var pc); return all.Count + " point(s) · " + Check.Headline(all) + " · " + pc; }, 180);
 
-            // Pilotes et périphériques
-            Test("Pilotes installés", () => InstalledDriverService.GetAll().Count + " pilote(s)");
-            Test("Périphériques sans pilote", () => MissingDeviceService.GetMissing().Count + " périphérique(s)");
-            foreach (DeviceKind k in Enum.GetValues(typeof(DeviceKind)))
+            // Pilotes et périphériques (modules absents de WinPE)
+            if (!Env.IsWinPE) Test("Pilotes installés", () => InstalledDriverService.GetAll().Count + " pilote(s)");
+            if (!Env.IsWinPE) Test("Périphériques sans pilote", () => MissingDeviceService.GetMissing().Count + " périphérique(s)");
+            foreach (DeviceKind k in Env.IsWinPE ? new DeviceKind[0] : Enum.GetValues(typeof(DeviceKind)))
             {
                 var kind = k;
                 Test("Diagnostic : " + DeviceRules.Label(kind), () => { var d = DeviceRepairService.Diagnose(kind); return (d.Ok ? "OK" : "problème") + ", " + d.Devices.Count + " périphérique(s)"; }, 90);
             }
-            Test("Garde-fou pilotes : sorties son", () => DriverGuard.ActiveOutputs() + " sortie(s) active(s)");
-            Test("Garde-fou pilotes : état d'un périphérique", () =>
+            if (!Env.IsWinPE) Test("Garde-fou pilotes : sorties son", () => DriverGuard.ActiveOutputs() + " sortie(s) active(s)");
+            if (!Env.IsWinPE) Test("Garde-fou pilotes : état d'un périphérique", () =>
             {
                 var d = InstalledDriverService.GetAll().FirstOrDefault(x => x.DeviceId.Length > 0);
                 if (d == null) return "aucun périphérique";
@@ -82,7 +84,7 @@ namespace Rsolve
                 return string.Join(", ", p) + " · dossiers hors emplacements : " + BackupJob.UnusualFolders(root, p).Count;
             });
             Test("Logiciels installés", () => BackupJob.InstalledApps().Count + " logiciel(s)");
-            Test("Programmes au démarrage", () => StartupModule.ReadAll().Count + " entrée(s)");
+            if (!Env.IsWinPE) Test("Programmes au démarrage", () => StartupModule.ReadAll().Count + " entrée(s)");
 
             // Rapports (construits en mémoire, rien n'est rangé dans les fiches)
             Test("Rapport d'intervention", () =>
@@ -108,6 +110,40 @@ namespace Rsolve
                     }
                 }, ui: true);
             }
+            Test("Recherche : chaque action mène à un écran et une carte qui existent", () =>
+            {
+                using (var f = new MainForm())
+                {
+                    var missing = new List<string>();
+                    foreach (var a in ActionIndex.All.Where(x => (x.WinPE ?? Env.IsWinPE) == Env.IsWinPE))
+                    {
+                        if (!f.Titles.Contains(a.Module)) { if (!Env.IsWinPE && a.Module != "Outils WinPE" && a.Module != "Clé WinPE") missing.Add(a.Label + " → " + a.Module); continue; }
+                        if (a.Card == null) continue;
+                        using (var v = f.CreateModule(a.Module))
+                            if (ModuleView.FindCard(v, a.Card) == null) missing.Add(a.Label + " → " + a.Module + " > " + a.Card);
+                    }
+                    if (missing.Count > 0) throw new Exception(string.Join(" ; ", missing));
+                    return ActionIndex.All.Count + " action(s)";
+                }
+            }, 120, ui: true);
+            if (!Env.IsWinPE) Test("Ouverture sans droits administrateur (via le Bureau)", () =>
+            {
+                var flag = Path.Combine(Env.DataDir("Config"), "essai-bureau.txt");
+                try { File.Delete(flag); } catch { }
+                var viaDesktop = Shell.OpenAsUser(Runner.Sys("cmd.exe"), "/c echo ok>\"" + flag + "\"");
+                for (int i = 0; i < 40 && !File.Exists(flag); i++) System.Threading.Thread.Sleep(250);
+                var ok = File.Exists(flag);
+                try { File.Delete(flag); } catch { }
+                if (!ok) throw new Exception("rien n'a été lancé (via le Bureau : " + viaDesktop + ")");
+                return viaDesktop ? "par l'Explorateur" : "directement (pas de Bureau sur cette machine)";
+            });
+            Test("Polices", () =>
+            {
+                var bad = new[] { "Segoe UI", "Segoe UI Semibold", "Consolas" }.Where(f => !UiFonts.IsUpright(f)).ToList();
+                var used = "textes en " + Theme.Body.Name + ", titres en " + Theme.H1.Name;
+                using (var all = new System.Drawing.Text.InstalledFontCollection())
+                    return bad.Count == 0 ? used : used + " · absentes ou en italique : " + string.Join(", ", bad) + " · installées : " + string.Join(", ", all.Families.Select(f => f.Name));
+            }, ui: true);
             Test("Boîte de message sombre", () =>
             {
                 var t = typeof(DarkMessageBox).GetNestedTypes(BindingFlags.NonPublic).First(x => typeof(Form).IsAssignableFrom(x));
@@ -120,7 +156,7 @@ namespace Rsolve
             }, ui: true);
 
             // Internet : informatif seulement (le réseau de la machine de test peut manquer)
-            Test("Analyse des pilotes (Windows Update + Catalogue)", () =>
+            if (!Env.IsWinPE) Test("Analyse des pilotes (Windows Update + Catalogue)", () =>
             {
                 var r = new Engine().Analyse((a, b) => { }, s => { });
                 var risky = r.Updates.Count(u => u.IsSensitive);
@@ -132,6 +168,19 @@ namespace Rsolve
             Line("");
             Line(_ok + " réussi(s), " + _warned + " avertissement(s), " + _failed + " échec(s).");
             try { Perf.HardwareMonitor.Shutdown(); } catch { }
+            try { File.WriteAllText(outFile, Out.ToString(), new UTF8Encoding(true)); } catch { }
+            return _failed;
+        }
+
+        /// <summary>Essais sur disques virtuels (voir SelfTestDisks) : « --autotest-disques resultat.txt ».</summary>
+        public static int RunDisks(string outFile)
+        {
+            Line("Rsolve Boîte à outils : essais sur disques virtuels du " + DateTime.Now.ToString("dd/MM/yyyy HH:mm"));
+            Line("");
+            try { SelfTestDisks.RunAsync((name, f) => Test(name, () => f().GetAwaiter().GetResult(), 600)).GetAwaiter().GetResult(); }
+            catch (Exception ex) { _failed++; Line("ÉCHEC " + ex); }
+            Line("");
+            Line(_ok + " réussi(s), " + _failed + " échec(s) sur disques virtuels.");
             try { File.WriteAllText(outFile, Out.ToString(), new UTF8Encoding(true)); } catch { }
             return _failed;
         }

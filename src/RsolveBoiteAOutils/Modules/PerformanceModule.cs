@@ -163,6 +163,8 @@ namespace Rsolve.Modules
             {
                 _liveNotice.Text = HardwareMonitor.Status;
             }
+            // Capteurs muets pendant le test : plus de surveillance de la température, donc plus de test
+            if (_stress.Running && (DateTime.Now - _stressLast).TotalSeconds > 15) EndStress("Arrêt de sécurité : les capteurs ne répondent plus.");
             BenchTick();
             if (_ovActive) UpdateOverlay(snap?.Key);
         }
@@ -283,8 +285,7 @@ namespace Rsolve.Modules
             _bRtss.Enabled = false;
             _pRtss.Set("Installation de RTSS…", Theme.Muted, Theme.Surface2);
             var log = new StringBuilder();
-            var code = await Runner.RunAsync(Runner.Sys("cmd.exe"),
-                "/c winget install --id " + RtssApp.WingetId + " -e --silent --accept-package-agreements --accept-source-agreements",
+            var code = await Winget.RunAsync("install --id " + RtssApp.WingetId + " -e --source winget --silent --accept-package-agreements --accept-source-agreements --disable-interactivity",
                 l => { lock (log) log.AppendLine(l); });
             _bRtss.Enabled = true;
             if (RtssExe(true) == null)
@@ -531,8 +532,10 @@ namespace Rsolve.Modules
             page.Add(opts);
 
             var prev = new Card("Aperçu (sans les couleurs)");
-            _ovPreview = Ui.Console();
-            _ovPreview.Height = 130;
+            _ovPreview = Ui.Notes(130);
+            _ovPreview.ReadOnly = true;
+            _ovPreview.Font = Theme.Mono;
+            _ovPreview.BackColor = Theme.Bg;
             prev.Controls.Add(_ovPreview);
             page.Add(prev);
 
@@ -966,7 +969,8 @@ namespace Rsolve.Modules
         Label _stressStatus, _stressResult;
         LiveChart _stressTemp, _stressClock;
         List<KeyMetrics> _stressSamples = new List<KeyMetrics>();
-        DateTime _stressStart;
+        DateTime _stressStart, _stressLast;
+        IDisposable _stressOp;
         int _stressSeconds;
         int _overheat;
 
@@ -1016,12 +1020,15 @@ namespace Rsolve.Modules
                           ".\nSans elle, le test ne peut pas surveiller la chauffe ni s'arrêter tout seul. Le lancer quand même ?";
                 if (DarkMessageBox.Show(FindForm(), msg, "Rsolve", MessageBoxButtons.YesNo, MessageBoxIcon.Warning) != DialogResult.Yes) return;
             }
+            if (SystemInformation.PowerStatus.PowerLineStatus == PowerLineStatus.Offline &&
+                !Dialogs.Confirm(FindForm(), "Le PC est sur batterie : Windows bride le processeur et le test ne voudra rien dire.\n\nBranche le chargeur. Lancer quand même ?")) return;
             _stressSamples = new List<KeyMetrics>();
             _stressSeconds = StressDurations[Math.Max(0, _stressDuration.SelectedIndex)].seconds;
             _stressTemp.Clear();
             _stressClock.Clear();
             _overheat = 0;
-            _stressStart = DateTime.Now;
+            _stressStart = _stressLast = DateTime.Now;
+            _stressOp = Operations.Begin("Test de chauffe");
             _stress.Start();
             _stressButton.Text = "Arrêter le test";
             _stressButton.Primary = false;
@@ -1032,6 +1039,7 @@ namespace Rsolve.Modules
 
         void StressTick(KeyMetrics k)
         {
+            _stressLast = DateTime.Now;
             _stressSamples.Add(k);
             _stressTemp.Push(k.CpuTemp, k.CpuPower);
             _stressClock.Push(k.CpuClock);
@@ -1047,6 +1055,8 @@ namespace Rsolve.Modules
         void EndStress(string why)
         {
             _stress.Stop();
+            _stressOp?.Dispose();
+            _stressOp = null;
             _stressButton.Text = "Lancer le test";
             _stressButton.Primary = true;
             _stressDuration.Enabled = true;

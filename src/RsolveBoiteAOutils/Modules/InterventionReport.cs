@@ -36,6 +36,13 @@ namespace Rsolve.Modules
         static List<string> NoteLines()
             => (Session.Notes ?? "").Split('\n').Select(l => l.Trim().TrimStart('-', '•', '*').Trim()).Where(l => l.Length > 0).ToList();
 
+        /// <summary>« · de 14:05 à 15:40 » si la séance tient dans la journée (sinon, une durée n'a pas de sens).</summary>
+        static string Duration()
+        {
+            var start = Session.Started;
+            return start.Date == DateTime.Today && (DateTime.Now - start).TotalMinutes >= 5 ? ", de " + start.ToString("HH:mm") + " à " + DateTime.Now.ToString("HH:mm") : "";
+        }
+
         public static string Build()
         {
             var pc = ClientFiles.Current;
@@ -57,7 +64,7 @@ ul{margin:0;padding-left:20px;font-size:14px;line-height:1.7} footer{margin-top:
 ").Append(ReportStyle.DarkScreenCss).Append(@"</style></head><body><div class=""wrap"">");
             sb.Append("<header><div><h1>Rapport d'intervention</h1><div class=\"sub\">")
               .Append(client.Length > 0 ? "Client : " + E(client) + " · " : "")
-              .Append(DateTime.Now.ToString("dd/MM/yyyy")).Append("</div></div>");
+              .Append(DateTime.Now.ToString("dd/MM/yyyy")).Append(Duration()).Append("</div></div>");
             if (logo.Length > 0) sb.Append(logo);
             sb.Append("</header>");
             sb.Append("<div class=\"sub\">").Append(E(Session.PcLine.Length > 0 ? Session.PcLine : PcChecks.PcLine())).Append("</div>");
@@ -101,7 +108,7 @@ ul{margin:0;padding-left:20px;font-size:14px;line-height:1.7} footer{margin-top:
                 foreach (var c in checks.OrderByDescending(x => Check.Severity(x.Level)))
                 {
                     sb.Append("<tr><td class=\"s\"><span class=\"b ").Append(Css(c.Level)).Append("\">").Append(Check.LabelOf(c.Level)).Append("</span></td><td><b>").Append(E(c.Area))
-                      .Append("</b><br>").Append(E(c.Text)).Append(string.IsNullOrEmpty(c.Advice) ? "" : "<br><span class=\"sub\">" + E(c.Advice) + "</span>").Append("</td></tr>");
+                      .Append("</b><br>").Append(E(c.Text)).Append(Check.ClientAdvice(c).Length == 0 ? "" : "<br><span class=\"sub\">" + E(Check.ClientAdvice(c)) + "</span>").Append("</td></tr>");
                 }
                 sb.Append("</table>");
             }
@@ -114,7 +121,8 @@ ul{margin:0;padding-left:20px;font-size:14px;line-height:1.7} footer{margin-top:
                     sb.Append("<tr><td class=\"s\">").Append(v.When.ToString("dd/MM/yyyy")).Append("</td><td>").Append(E(v.Summary)).Append("</td></tr>");
                 sb.Append("</table>");
             }
-            sb.Append("<footer>Rsolve · Votre informatique, résolue</footer></div></body></html>");
+            var contact = ReportSettings.ContactLine();
+            sb.Append("<footer>").Append(contact.Length > 0 ? E(contact) + "<br>" : "").Append("Rsolve · Votre informatique, résolue</footer></div></body></html>");
             return sb.ToString();
         }
 
@@ -122,7 +130,9 @@ ul{margin:0;padding-left:20px;font-size:14px;line-height:1.7} footer{margin-top:
         public static string Save()
         {
             var html = Build();
-            return ClientFiles.SaveReport(ClientFiles.Current, Session.Client, html, Summary());
+            var path = ClientFiles.SaveReport(ClientFiles.Current, Session.Client, html, Summary());
+            if (DiskScanner.Last != null) ClientFiles.SaveDisks(ClientFiles.Current, DiskScanner.Last);
+            return path;
         }
     }
 }

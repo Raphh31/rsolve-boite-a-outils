@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using System.Diagnostics;
 using System.IO;
 using System.Linq;
 using System.Threading;
@@ -19,7 +18,7 @@ namespace Rsolve.Modules
     public class ImageModule : ModuleView
     {
         readonly ScrollPage _page = new ScrollPage();
-        readonly TextBox _console = Ui.Console();
+        readonly LogBox _console = Ui.Console();
         readonly ProgressBar _progress = new ProgressBar { Height = 10, Style = ProgressBarStyle.Continuous };
         readonly Label _progressText = Ui.Muted("");
         CancellationTokenSource _cts;
@@ -52,30 +51,61 @@ namespace Rsolve.Modules
             var cloneBtn = new RButton("Cloner…", true);
             cloneBtn.Click += async (s, e) => await Guard("Clonage de disque", CloneAsync);
             var clone = new Card("Cloner un disque entier",
-                "Copie un disque secteur par secteur sur un autre (même taille ou plus grand) : partitions, Windows, données, tout. Idéal pour passer d'un disque dur à un SSD. Le disque de destination est entièrement écrasé.");
+                "Copie Windows, les logiciels et les données sur un autre disque, plus grand ou plus petit : idéal pour passer d'un disque dur à un SSD. Seules les zones utilisées sont copiées, "
+                + "et la partition principale s'agrandit pour remplir le nouveau disque. L'ancien disque n'est pas modifié ; le nouveau est entièrement effacé.");
             clone.Controls.Add(Ui.Row(cloneBtn));
             _page.Add(clone);
 
-            var log = new Card("Progression");
-            var stop = new RButton("Arrêter");
-            stop.Click += (s, e) => _cts?.Cancel();
-            log.Controls.Add(_progress);
-            log.Controls.Add(_progressText);
-            log.Controls.Add(Ui.Row(stop));
-            log.Controls.Add(_console);
-            _page.Add(log);
+            _run = new Card("Progression") { Visible = false };
+            _stop.Click += (s, e) => { _stop.Enabled = false; _progressText.Text = "Arrêt en cours…"; _cts?.Cancel(); };
+            _run.Controls.Add(_progress);
+            _run.Controls.Add(_progressText);
+            _run.Controls.Add(Ui.Row(_stop));
+            _run.Controls.Add(_console);
+            _page.Add(_run);
         }
+
+        Card _run;
+        readonly RButton _stop = new RButton("Arrêter");
 
         async Task Guard(string name, Func<Task> action)
         {
             if (_busy) { DarkMessageBox.Show(FindForm(), "Une opération est déjà en cours.", "Rsolve"); return; }
             _busy = true;
-            try { using (Operations.Begin(name)) await action(); }
-            catch (Exception ex) { Log("Erreur : " + ex.Message); }
-            finally { _busy = false; }
+            _cts = new CancellationTokenSource();
+            _title = name;
+            try { await action(); }
+            catch (Exception ex)
+            {
+                Log("Erreur : " + ex.Message);
+                _progressText.Text = "Arrêté sur une erreur : " + ex.Message;
+                if (_op != null) InterventionLog.Add(name, HealthLevel.Bad, "Échec : " + ex.Message);
+            }
+            finally
+            {
+                _busy = false;
+                _op?.Dispose();
+                _op = null;
+                _stop.Enabled = false;
+            }
         }
 
-        void Log(string s) => Safe(() => _console.AppendText(s + Environment.NewLine));
+        string _title;
+        IDisposable _op;
+
+        /// <summary>À partir d'ici, on travaille vraiment (après les questions) : carte de progression, veille bloquée, bouton Arrêter.</summary>
+        void Working()
+        {
+            if (_op == null) _op = Operations.Begin(_title);
+            _run.Visible = true;
+            _stop.Enabled = true;
+            _progress.Value = 0;
+            _progressText.Text = "";
+            _console.Clear();
+            BeginInvoke((Action)(() => _page.ScrollTo(_run)));
+        }
+
+        void Log(string s) => _console.Line(s);
 
         void Progress(double pct, string text) => Safe(() =>
         {
@@ -92,16 +122,6 @@ namespace Rsolve.Modules
                 .ToArray();
 
         static string SafeLabel(DriveInfo d) { try { return d.VolumeLabel; } catch { return ""; } }
-
-        /// <summary>Lettre du lecteur d'où tourne la boîte à outils (clé USB) : jamais une destination.</summary>
-        static string AppLetter
-        {
-            get
-            {
-                var root = Path.GetPathRoot(AppDomain.CurrentDomain.BaseDirectory) ?? "";
-                return root.Length >= 2 && root[1] == ':' ? root.Substring(0, 1).ToUpperInvariant() : "";
-            }
-        }
 
         static long UsedBytes(string letter)
         {
@@ -135,28 +155,48 @@ namespace Rsolve.Modules
             if (FreeBytes(dstVol.Substring(0, 1)) < need &&
                 !Dialogs.Confirm(FindForm(), "Il risque de manquer de place sur " + dstVol.Substring(0, 2) + " (environ " + Fmt.Size(need) + " nécessaires, "
                                             + Fmt.Size(FreeBytes(dstVol.Substring(0, 1))) + " libres). Continuer quand même ?")) return;
+            if (IsFat(dstVol.Substring(0, 1)) && need > 4L * 1000 * 1000 * 1000)
+            {
+                DarkMessageBox.Show(FindForm(), dstVol.Substring(0, 2) + " est en FAT32 : un fichier ne peut pas y dépasser 4 Go, et l'image fera environ " + Fmt.Size(need) + ".\n\nChoisis un disque en NTFS ou exFAT.", "Rsolve", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                return;
+            }
             var folder = Path.Combine(dstVol.Substring(0, 2) + "\\", "Images Rsolve");
             Directory.CreateDirectory(folder);
             var file = Path.Combine(folder, Env.SafeFileName(name) + ".wim");
+            if (File.Exists(file) && !Dialogs.Confirm(FindForm(), Path.GetFileName(file) + " existe déjà. La remplacer ?", true)) return;
+            if (File.Exists(file)) File.Delete(file);
+            Working();
             Log("> Capture de " + letter + ": vers " + file);
             var code = await Dism("/Capture-Image /ImageFile:\"" + file + "\" /CaptureDir:" + letter + ":\\ /Name:\"" + name.Replace("\"", "") + "\" /Compress:fast /CheckIntegrity");
-            Log(code == 0 ? "Image créée : " + file : "Échec de la capture (code " + code + ").");
+            if (code != 0)
+            {
+                // Une image coupée au milieu ne sert à rien et prendrait de la place en ayant l'air bonne
+                try { File.Delete(file); } catch { }
+                Finish(false, code == Runner.Cancelled ? "Capture arrêtée, fichier incomplet supprimé." : "Échec de la capture (code " + code + ").");
+                return;
+            }
+            Finish(true, "Image de " + letter + ": créée : " + file + " (" + Fmt.Size(new FileInfo(file).Length) + ").");
+        }
+
+        static bool IsFat(string letter)
+        {
+            try { return new DriveInfo(letter).DriveFormat.StartsWith("FAT", StringComparison.OrdinalIgnoreCase); } catch { return false; }
+        }
+
+        /// <summary>Fin d'une opération : journal, texte sous la barre et ligne dans le rapport d'intervention.</summary>
+        void Finish(bool ok, string text)
+        {
+            Log(text);
+            _progress.Value = ok ? 100 : _progress.Value;
+            _progressText.Text = text;
+            InterventionLog.Add(_title, ok ? HealthLevel.Good : HealthLevel.Caution, text);
         }
 
         // ---------- Restauration ----------
 
         async Task ApplyAsync()
         {
-            string wim = null;
-            try
-            {
-                using (var dlg = new OpenFileDialog { Filter = "Image Windows (*.wim;*.esd)|*.wim;*.esd", Title = "Image à restaurer" })
-                    if (dlg.ShowDialog(FindForm()) == DialogResult.OK) wim = dlg.FileName;
-            }
-            catch
-            {
-                wim = Dialogs.Text(FindForm(), "Restaurer", "Chemin du fichier .wim :", "");
-            }
+            var wim = PathPicker.File(FindForm(), "Image à restaurer", ".wim", ".esd");
             if (string.IsNullOrEmpty(wim) || !File.Exists(wim)) return;
 
             // Une image peut contenir plusieurs éditions (install.wim d'un ISO Windows) : on laisse choisir
@@ -164,7 +204,7 @@ namespace Rsolve.Modules
             if (index == null) return;
 
             var target = Dialogs.Choice(FindForm(), "Restaurer", "Partition de destination (son contenu sera effacé) :",
-                Volumes().Where(v => !v.StartsWith(wim.Substring(0, 1)) && (AppLetter.Length == 0 || !v.StartsWith(AppLetter))).ToArray());
+                Volumes().Where(v => !v.StartsWith(wim.Substring(0, 1), StringComparison.OrdinalIgnoreCase) && !Env.IsOwnDrive(v[0])).ToArray());
             if (target == null) return;
             var letter = target.Substring(0, 1);
             if (!Env.IsWinPE && letter.Equals(SysLetter, StringComparison.OrdinalIgnoreCase))
@@ -172,23 +212,52 @@ namespace Rsolve.Modules
                 DarkMessageBox.Show(FindForm(), "Impossible de restaurer sur la partition de Windows en cours. Passe par la clé WinPE.", "Rsolve");
                 return;
             }
+            var (size, isWindows) = await ImageInfoAsync(wim, index.Value);
+            long room = 0;
+            try { room = new DriveInfo(letter).TotalSize; } catch { }
+            if (size > 0 && room > 0 && room < size + 500L * 1000 * 1000)
+            {
+                DarkMessageBox.Show(FindForm(), "La partition " + letter + ": fait " + Fmt.Size(room) + " et l'image dépliée " + Fmt.Size(size) + " : elle ne tiendra pas.", "Rsolve", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                return;
+            }
             if (!Dialogs.ConfirmTyped(FindForm(), "La partition " + letter + ": va être formatée puis remplie avec l'image " + Path.GetFileName(wim) + "." + PartitionService.ContentWarning(letter[0]), "RESTAURER " + letter.ToUpperInvariant())) return;
 
+            Working();
             Log("> Formatage de " + letter + ":");
-            var fmt = await PartitionService.Diskpart("select volume " + letter, "format fs=ntfs quick label=\"Windows\"");
-            Log(fmt.code == 0 ? "Formatée." : fmt.output);
-
+            var fmt = await PartitionService.Diskpart("select volume " + letter, "format fs=ntfs quick label=\"" + (isWindows ? "Windows" : "Données") + "\"");
+            if (fmt.code != 0)
+            {
+                // Surtout ne pas déplier l'image par-dessus l'ancien contenu : on obtiendrait un mélange des deux
+                Log(fmt.output.Trim());
+                Finish(false, "Formatage de " + letter + ": impossible (partition utilisée ou protégée) : rien n'a été restauré.");
+                return;
+            }
+            Log("Formatée.");
+            _stop.Enabled = true;
             Log("> Restauration de l'image");
             var code = await Dism("/Apply-Image /ImageFile:\"" + wim + "\" /Index:" + index.Value + " /ApplyDir:" + letter + ":\\ /CheckIntegrity");
-            if (code != 0) { Log("Échec de la restauration (code " + code + ")."); return; }
-            Log("Image restaurée.");
+            if (code != 0) { Finish(false, code == Runner.Cancelled ? "Restauration arrêtée : la partition " + letter + ": est incomplète." : "Échec de la restauration (code " + code + ")."); return; }
 
             var win = letter + ":\\Windows";
-            if (Directory.Exists(win) && Dialogs.Confirm(FindForm(), "C'est une image de Windows. Recréer les fichiers de démarrage pour qu'il démarre ?"))
+            if (Directory.Exists(Path.Combine(win, "System32", "config")) && Dialogs.Confirm(FindForm(), "C'est une image de Windows. Recréer les fichiers de démarrage pour qu'il démarre ?"))
             {
-                var b = await Runner.RunAsync(Runner.Sys("bcdboot.exe"), "\"" + win + "\" /f ALL", Log);
-                Log(b == 0 ? "Démarrage configuré." : "bcdboot a échoué (code " + b + ") : utilise Réparations > Réparer le démarrage.");
+                var (ok, message) = await BootRepair.RepairAsync(win, Log);
+                Finish(ok, "Image " + Path.GetFileName(wim) + " restaurée sur " + letter + ":. " + (ok ? "Démarrage configuré." : message + " : vois Réparations > Réparer le démarrage de Windows."));
+                return;
             }
+            Finish(true, "Image " + Path.GetFileName(wim) + " restaurée sur " + letter + ":.");
+        }
+
+        /// <summary>Taille dépliée de l'image et présence de Windows dedans (dism /Get-WimInfo /Index).</summary>
+        static async Task<(long size, bool windows)> ImageInfoAsync(string wim, int index)
+        {
+            var text = new System.Text.StringBuilder();
+            await Runner.RunAsync(Runner.Sys("dism.exe"), "/English /Get-WimInfo /WimFile:\"" + wim + "\" /Index:" + index, l => { lock (text) text.AppendLine(l); });
+            var t = text.ToString();
+            var m = System.Text.RegularExpressions.Regex.Match(t, @"^\s*Size\s*:\s*([\d.,\s\u00A0\u202F]+)\s*bytes", System.Text.RegularExpressions.RegexOptions.Multiline | System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+            long.TryParse(System.Text.RegularExpressions.Regex.Replace(m.Groups[1].Value, @"\D", ""), out var size);
+            var edition = System.Text.RegularExpressions.Regex.Match(t, @"^\s*Edition\s*:\s*(\S+)", System.Text.RegularExpressions.RegexOptions.Multiline | System.Text.RegularExpressions.RegexOptions.IgnoreCase).Groups[1].Value;
+            return (size, edition.Length > 0 && !edition.StartsWith("<"));
         }
 
         /// <summary>Liste les éditions contenues dans l'image (dism /Get-WimInfo) et fait choisir s'il y en a plusieurs.</summary>
@@ -230,7 +299,7 @@ namespace Rsolve.Modules
                     Progress(p, p.ToString("0.0") + " %");
                 }
                 else Log(l);
-            });
+            }, null, _cts.Token);
         }
 
         // ---------- Clonage ----------
@@ -242,139 +311,89 @@ namespace Rsolve.Modules
             catch (Exception ex) { Log("Lecture des disques impossible : " + ex.Message); return; }
             if (disks.Count < 2) { Log("Il faut au moins deux disques branchés."); return; }
 
-            string Desc(DiskLayout d) => "Disque " + d.Number + " · " + d.Name + " · " + Fmt.Size(d.Size) + (d.HoldsWindows ? " · Windows en cours" : "");
-            var srcPick = Dialogs.Choice(FindForm(), "Cloner", "Disque SOURCE (celui qu'on copie) :", disks.Select(Desc).ToArray());
+            string Desc(DiskLayout d)
+            {
+                var letters = string.Join(" ", d.Parts.Where(p => p.Letter != '\0').Select(p => p.Letter + ":"));
+                return "Disque " + d.Number + " · " + d.Name + " · " + Fmt.Size(d.Size) + (d.Bus.Length > 0 ? " · " + d.Bus : "") + (letters.Length > 0 ? " · " + letters : "")
+                       + (d.HoldsWindows ? " · Windows en cours" : PartitionService.HasWindows(d) ? " · contient Windows" : "");
+            }
+            var srcPick = Dialogs.Choice(FindForm(), "Cloner (1/3)", "Disque SOURCE, celui qu'on copie (il ne sera pas modifié) :", disks.Select(Desc).ToArray());
             if (srcPick == null) return;
             var src = disks.First(d => Desc(d) == srcPick);
             if (src.HoldsWindows && !Env.IsWinPE)
             {
-                DarkMessageBox.Show(FindForm(), "Ce disque contient le Windows en cours : le cloner pendant qu'il tourne donnerait une copie incohérente. Démarre sur la clé WinPE Rsolve.", "Rsolve");
+                DarkMessageBox.Show(FindForm(), "Ce disque contient le Windows en cours : le copier pendant qu'il tourne donnerait une copie incohérente.\n\nDémarre sur la clé WinPE Rsolve (module Clé WinPE), ou branche ce disque sur un autre PC.", "Rsolve");
                 return;
             }
-            var app = AppLetter;
-            var targets = disks.Where(d => d.Number != src.Number && !d.HoldsWindows && d.Size >= src.Size
-                                           && !d.Parts.Any(p => p.Letter != '\0' && char.ToUpperInvariant(p.Letter).ToString() == app)).ToList();
-            if (targets.Count == 0) { Log("Aucun disque de destination assez grand (au moins " + Fmt.Size(src.Size) + ")."); return; }
-            var dstPick = Dialogs.Choice(FindForm(), "Cloner", "Disque DESTINATION (sera entièrement écrasé) :", targets.Select(Desc).ToArray());
+            var targets = disks.Where(d => d.Number != src.Number && !d.HoldsWindows && !d.Parts.Any(p => p.Letter != '\0' && Env.IsOwnDrive(p.Letter))).ToList();
+            if (targets.Count == 0) { DarkMessageBox.Show(FindForm(), "Aucun disque de destination possible : branche le nouveau disque (le disque de Windows et ta clé ne sont jamais proposés).", "Rsolve"); return; }
+            var dstPick = Dialogs.Choice(FindForm(), "Cloner (2/3)", "NOUVEAU disque, qui recevra la copie (il sera entièrement effacé) :", targets.Select(Desc).ToArray());
             if (dstPick == null) return;
             var dst = targets.First(d => Desc(d) == dstPick);
 
-            // Les partitions sont décrites en numéros de secteurs : une copie 512 → 4096 octets (ou l'inverse)
-            // donnerait une table de partitions fausse et un disque illisible
-            var srcSector = await Task.Run(() => Native.LogicalSectorSize(src.Number));
-            var dstSector = await Task.Run(() => Native.LogicalSectorSize(dst.Number));
-            if (srcSector.HasValue && dstSector.HasValue && srcSector != dstSector)
-            {
-                Log("Clonage impossible : le disque source utilise des secteurs de " + srcSector + " octets et la destination de " + dstSector
-                    + " octets. Une copie secteur par secteur donnerait un disque illisible. Passe par Capturer / Restaurer une image (partition par partition).");
-                return;
-            }
-            var sector = srcSector ?? 512;
-            if (!Dialogs.ConfirmTyped(FindForm(),
-                    "Tout le contenu du disque " + dst.Number + " (" + dst.Name + ", " + Fmt.Size(dst.Size) + ") va être remplacé par une copie du disque " + src.Number + ".",
-                    "CLONER " + dst.Number)) return;
-
-            Log("> Préparation du disque " + dst.Number + " (effacement et mise hors ligne)");
-            var prep = await PartitionService.Diskpart("select disk " + dst.Number, "online disk noerr", "attributes disk clear readonly noerr", "clean", "offline disk");
-            if (prep.code != 0) { Log(prep.output); Log("Préparation impossible, clonage annulé."); return; }
-
-            _cts = new CancellationTokenSource();
             var token = _cts.Token;
-            Log("> Clonage du disque " + src.Number + " vers le disque " + dst.Number);
-            var ok = await Task.Run(() => RawCopy(src.Number, dst.Number, src.Size, sector, token));
-
-            await PartitionService.Diskpart("select disk " + dst.Number, "online disk noerr");
-            if (ok)
-            {
-                Log("Clonage terminé. " + (dst.Size > src.Size
-                    ? "Le nouveau disque est plus grand : va dans Partitions et agrandis la dernière partition pour utiliser l'espace en plus."
-                    : "") + " Débranche l'ancien disque avant de démarrer sur le nouveau, pour éviter les conflits.");
-            }
-        }
-
-        bool RawCopy(int src, int dst, long size, int sectorSize, CancellationToken token)
-        {
-            const int Block = 4 * 1024 * 1024;
-            var buffer = Native.AllocAligned(Block);
-            var sw = Stopwatch.StartNew();
-            long done = 0, badBytes = 0;
-            try
-            {
-                using (var hs = Native.OpenRaw(src, false))
-                using (var hd = Native.OpenRaw(dst, true))
-                {
-                    while (done < size)
-                    {
-                        if (token.IsCancellationRequested) { Log("Clonage arrêté : le disque de destination est incomplet et inutilisable en l'état."); return false; }
-                        int len = (int)Math.Min(Block, size - done);
-                        len -= len % sectorSize;   // lectures alignées sur les secteurs (512 ou 4096 octets, y compris la fin du disque)
-                        if (len <= 0) break;
-                        if (!ReadAt(hs, done, buffer, len))
-                        {
-                            // Zone abîmée : on relit par petits morceaux pour ne perdre que les secteurs vraiment illisibles
-                            badBytes += ReadSlowly(hs, done, buffer, len, sectorSize);
-                        }
-                        if (!Native.SetFilePointerEx(hd, done, out _, 0) || !Native.WriteFile(hd, buffer, len, out var put, IntPtr.Zero) || put != len)
-                        {
-                            Log("Écriture impossible sur la destination à " + Fmt.Size(done) + " (code " + System.Runtime.InteropServices.Marshal.GetLastWin32Error() + "). Clonage arrêté.");
-                            return false;
-                        }
-                        done += len;
-                        if ((done / Block) % 16 == 0 || done >= size)
-                        {
-                            var secs = Math.Max(0.1, sw.Elapsed.TotalSeconds);
-                            var speed = done / secs;
-                            var left = TimeSpan.FromSeconds((size - done) / Math.Max(1, speed));
-                            Progress(100.0 * done / size, Fmt.Size(done) + " / " + Fmt.Size(size) + "  ·  " + (speed / 1_000_000).ToString("0") + " Mo/s  ·  reste "
-                                                          + (left.TotalHours >= 1 ? (int)left.TotalHours + " h " : "") + left.Minutes + " min");
-                        }
-                    }
-                    Native.SimpleIoctl(hd, Native.IOCTL_DISK_UPDATE_PROPERTIES);
-                }
-                if (badBytes > 0)
-                    Log("Attention : " + Fmt.Num(badBytes / sectorSize) + " secteur(s) illisible(s) sur la source, remplacés par des zéros. Les fichiers concernés peuvent être abîmés : remplace le disque source.");
-                return true;
-            }
+            var cloner = new DiskCloner(src.Number, dst.Number, Log, Progress, token);
+            try { await Task.Run(() => cloner.Prepare(src)); }
             catch (Exception ex)
             {
-                Log("Erreur pendant le clonage : " + ex.Message);
-                return false;
+                DarkMessageBox.Show(FindForm(), "Clonage impossible : " + ex.Message, "Rsolve", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                return;
             }
-            finally
+
+            // Windows en veille prolongée (démarrage rapide) : il croit retrouver son disque comme il l'a laissé
+            var asleep = await Task.Run(() => cloner.Parts.Where(p => p.VolumePath != null && PartitionService.IsHibernated(p.VolumePath)).Select(p => p.Label).ToList());
+            if (asleep.Count > 0 && !Dialogs.Confirm(FindForm(), "Windows (" + string.Join(", ", asleep) + ") n'est pas vraiment éteint : il est en veille prolongée (« démarrage rapide »).\n\n"
+                    + "Le mieux : redémarre dessus, puis éteins-le en gardant la touche Maj enfoncée, et reviens. Continuer quand même ?", true)) return;
+
+            var fits = cloner.Plan(true);
+            if (fits.Problem != null)
             {
-                Native.FreeAligned(buffer);
+                var name = cloner.Main?.Label ?? "la partition principale";
+                DarkMessageBox.Show(FindForm(), fits.Problem + "\n\nIl manque " + Fmt.Size(fits.MissingBytes) + " : réduis d'abord « " + name + " » d'au moins cette taille sur l'ancien disque (module Partitions > Réduire), "
+                    + "puis relance le clonage. " + (cloner.Table.IsGpt ? "Les partitions suivantes seront resserrées toutes seules." : ""), "Rsolve", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                return;
             }
-        }
-
-        static bool ReadAt(Microsoft.Win32.SafeHandles.SafeFileHandle h, long offset, IntPtr buffer, int len)
-            => Native.SetFilePointerEx(h, offset, out _, 0) && Native.ReadFile(h, buffer, len, out var got, IntPtr.Zero) && got == len;
-
-        /// <summary>Relit une zone en morceaux de 64 Ko puis secteur par secteur. Retourne le nombre d'octets illisibles (mis à zéro).</summary>
-        long ReadSlowly(Microsoft.Win32.SafeHandles.SafeFileHandle h, long offset, IntPtr buffer, int len, int sectorSize)
-        {
-            const int Chunk = 64 * 1024;
-            long bad = 0;
-            for (int o = 0; o < len; o += Chunk)
+            var options = Dialogs.Checklist(FindForm(), "Cloner (3/3)", "Options :", new[]
             {
-                int clen = Math.Min(Chunk, len - o);
-                if (ReadAt(h, offset + o, IntPtr.Add(buffer, o), clen)) continue;
-                for (int so = 0; so < clen; so += sectorSize)
-                {
-                    var p = IntPtr.Add(buffer, o + so);
-                    if (ReadAt(h, offset + o + so, p, sectorSize)) continue;
-                    ZeroFill(p, sectorSize);
-                    bad += sectorSize;
-                }
-            }
-            if (bad > 0) Log("Secteurs illisibles vers " + Fmt.Size(offset) + " : " + Fmt.Num(bad / sectorSize) + " remplacé(s) par des zéros.");
-            return bad;
-        }
+                (fits.Grows ? "Utiliser toute la place" : "Utiliser toute la place (déjà le cas)", fits.Grows),
+                ("Relire et comparer après", false),
+            });
+            if (options == null) return;
+            var plan = options[0] ? fits : cloner.Plan(false);
 
-        static void ZeroFill(IntPtr p, int len)
-        {
-            var zeros = new byte[65536];
-            for (int o = 0; o < len; o += zeros.Length)
-                System.Runtime.InteropServices.Marshal.Copy(zeros, 0, IntPtr.Add(p, o), Math.Min(zeros.Length, len - o));
+            var lines = plan.Moves.Where(m => m.From.Type != DiskTable.MsrType).Select(m =>
+                "• " + cloner.Parts.First(p => p.Entry.Slot == m.From.Slot).Label.Trim() + " : " + Fmt.Size(m.From.Sectors * cloner.Sector)
+                + (m.Grows ? " → " + Fmt.Size(m.To.Sectors * cloner.Sector) : ""));
+            var holds = string.Join("", dst.Parts.Where(p => p.Letter != '\0').Select(p => PartitionService.ContentWarning(p.Letter)).Distinct());
+            if (!Dialogs.ConfirmTyped(FindForm(),
+                    "Copie de « " + src.Name + " » (disque " + src.Number + ") vers « " + dst.Name + " » (disque " + dst.Number + ", " + Fmt.Size(dst.Size) + ") :\n" + string.Join("\n", lines)
+                    + "\n\nTout ce qui est sur le disque " + dst.Number + " sera définitivement effacé." + holds, "CLONER " + dst.Number)) return;
+
+            // Un disque a pu être débranché pendant les questions : les numéros auraient changé
+            var now = await Task.Run(() => PartitionService.Read());
+            bool Same(DiskLayout a) => now.Any(d => d.Number == a.Number && d.Name == a.Name && d.Size == a.Size && d.HoldsWindows == a.HoldsWindows);
+            if (!Same(src) || !Same(dst)) { DarkMessageBox.Show(FindForm(), "Les disques ont changé entre-temps (branchement ?). Rien n'a été fait : recommence.", "Rsolve", MessageBoxButtons.OK, MessageBoxIcon.Warning); return; }
+
+            Working();
+            Log("> Préparation du disque " + dst.Number + " (effacement et mise hors ligne)");
+            var prep = await PartitionService.Diskpart("select disk " + dst.Number, "online disk noerr", "attributes disk clear readonly noerr", "clean", "offline disk");
+            if (prep.code != 0) { Log(prep.output.Trim()); Finish(false, "Le disque " + dst.Number + " n'a pas pu être préparé : rien n'a été copié."); return; }
+
+            // Données seules : nouveaux identifiants, les deux disques peuvent rester branchés. Windows : les mêmes, il en a besoin pour démarrer.
+            var newIds = !cloner.HasWindows;
+            var ok = await Task.Run(() => cloner.Run(plan, newIds, options[1]));
+            if (!ok) { Finish(false, "Clonage arrêté : le disque " + dst.Number + " est resté vide, l'ancien n'a pas bougé."); return; }
+            _stop.Enabled = false;
+            _progressText.Text = "Dernières étapes…";
+            await cloner.FinishAsync(plan, newIds, keepSourceOnline: !Env.IsWinPE);
+
+            Finish(cloner.BadBytes == 0, "« " + src.Name + " » cloné sur « " + dst.Name + " » (" + Fmt.Size(cloner.CopiedBytes) + " copiés" + (options[1] ? ", relus et comparés" : "") + ")"
+                + (cloner.BadBytes > 0 ? ", avec " + Fmt.Num(cloner.BadBytes / cloner.Sector) + " secteur(s) illisible(s) sur l'ancien disque" : "") + ".");
+            DarkMessageBox.Show(FindForm(), newIds
+                    ? "Clonage terminé. Les deux disques peuvent rester branchés."
+                    : "Clonage terminé.\n\n1. Éteins le PC.\n2. Débranche l'ANCIEN disque : les deux ont la même identité, ils ne doivent pas démarrer ensemble.\n3. Démarre sur le nouveau.\n\n"
+                      + "Garde l'ancien disque quelques jours, le temps que le client vérifie ses fichiers." + (Env.IsWinPE ? "" : "\n\n(Le nouveau disque reste « hors ligne » sur ce PC : c'est voulu.)"),
+                "Rsolve", MessageBoxButtons.OK, cloner.BadBytes > 0 ? MessageBoxIcon.Warning : MessageBoxIcon.Information);
         }
     }
 }

@@ -6,6 +6,7 @@ using Rsolve.Core;
 using RsolvePilotes.Services;
 using Rsolve.Disks;
 using Rsolve.Perf;
+using Check2 = Rsolve.Core.Check;
 
 namespace Rsolve.Tests
 {
@@ -34,10 +35,22 @@ namespace Rsolve.Tests
             Run("Firmwares SSD", Firmware);
             Run("Santé des disques", Health);
             Run("Test de vitesse : avis", Speed);
+            Run("Test de surface : conclusion", Surface);
+            Run("Disque derrière un dock USB", Dock);
             Run("Règles de sécurité", Safety);
             Run("Fiches clients", Clients);
             Run("Bilans : comparaison avant / après", Compare);
             Run("Périphériques disparus", Devices);
+            Run("Journaux : avancement et résultat de SFC", Logs);
+            Run("Recherche d'une action", Search);
+            Run("Séance : enregistrer et reprendre", SessionRoundTrip);
+            Run("Ce qui prend de la place", Space);
+            Run("Plantages : une ligne par écran bleu", Crashes);
+            Run("Disques : évolution entre deux passages", Trend);
+            Run("Clonage : table de partitions GPT", CloneGpt);
+            Run("Clonage : disque plus petit ou plus grand", ClonePlans);
+            Run("Clonage : disque MBR", CloneMbr);
+            Run("Clonage : zones utilisées", CloneExtents);
             Console.WriteLine(_ok + " vérification(s) réussie(s), " + _ko + " échec(s).");
             return _ko == 0 ? 0 : 1;
         }
@@ -49,6 +62,287 @@ namespace Rsolve.Tests
         }
 
         // ------------------------------------------------------------------
+
+        static void Logs()
+        {
+            Check(LogRules.ProgressKey("La vérification 12% est terminée.") == LogRules.ProgressKey("La vérification 100% est terminée."), "SFC : même barre");
+            Check(LogRules.ProgressKey("[====      12.0%      ]") == LogRules.ProgressKey("[=========== 58.3% ===]"), "DISM : même barre");
+            Check(LogRules.ProgressKey("Opération réussie.") == null, "ligne normale");
+            Check(LogRules.ProgressKey("") == null, "ligne vide");
+            Check(LogRules.ProgressKey("Copie 12 %") != LogRules.ProgressKey("Vérification 12 %"), "deux opérations différentes");
+            Check(LogRules.ReadSfc("Le programme de protection des ressources Windows n’a trouvé aucune violation d’intégrité.") == LogRules.SfcResult.Clean, "SFC propre (fr)");
+            Check(LogRules.ReadSfc("La protection des ressources Windows a trouvé des fichiers endommagés et les a réparés.") == LogRules.SfcResult.Repaired, "SFC réparé (fr)");
+            Check(LogRules.ReadSfc("Windows Resource Protection found corrupt files but was unable to fix some of them.") == LogRules.SfcResult.NotAllRepaired, "SFC incomplet (en)");
+            Check(LogRules.ReadSfc("Windows Resource Protection found corrupt files and successfully repaired them.") == LogRules.SfcResult.Repaired, "SFC réparé (en)");
+            Check(LogRules.ReadSfc("Windows Resource Protection could not perform the requested operation.") == LogRules.SfcResult.CouldNotRun, "SFC impossible (en)");
+            Check(LogRules.ReadSfc("bla") == LogRules.SfcResult.Unknown, "SFC inconnu");
+        }
+
+        static void Space()
+        {
+            var root = Path.Combine(Path.GetTempPath(), "rsolve-test-" + Guid.NewGuid().ToString("N"));
+            try
+            {
+                Directory.CreateDirectory(Path.Combine(root, "a", "b"));
+                File.WriteAllBytes(Path.Combine(root, "petit.txt"), new byte[1000]);
+                File.WriteAllBytes(Path.Combine(root, "a", "moyen.bin"), new byte[5000]);
+                using (var f = File.Create(Path.Combine(root, "a", "b", "gros.bin"))) f.SetLength(SpaceScanner.BigFile + 10);
+                var n = SpaceScanner.Scan(root, null, System.Threading.CancellationToken.None);
+                Check(n.Size == SpaceScanner.BigFile + 10 + 6000, "total de l'arborescence : " + n.Size);
+                Check(n.Files == 3, "nombre de fichiers");
+                Check(n.Folders.Count == 1 && n.Folders[0].Size == SpaceScanner.BigFile + 10 + 5000, "taille du sous-dossier");
+                Check(n.SmallFiles == 1000, "petits fichiers de la racine");
+                var big = SpaceScanner.Biggest(n, 5);
+                Check(big.Count == 1 && big[0].Key == Path.Combine(root, "a", "b", "gros.bin"), "plus gros fichier");
+                Check(SpaceScanner.Explain("PAGEFILE.SYS").Length > 0 && SpaceScanner.Explain("photos").Length == 0, "explications");
+            }
+            finally { try { Directory.Delete(root, true); } catch { } }
+        }
+
+        static void Trend()
+        {
+            // Usure : un SSD à 84 % de vie restante va bien, à 25 % on prévient, à 8 % on remplace
+            foreach (var (life, level) in new[] { (84, HealthLevel.Good), (45, HealthLevel.Good), (25, HealthLevel.Caution), (8, HealthLevel.Bad) })
+            {
+                var ssd = new DiskInfo { IsSsd = true, LifeLeft = life };
+                HealthEvaluator.Evaluate(ssd);
+                Check(ssd.Level == level && ssd.Health == life, "SSD à " + life + " % : " + ssd.Level + ", " + ssd.Health);
+            }
+            var old = new DiskRecord { When = new DateTime(2026, 3, 1), Serial = "WD-1234", Model = "WDC", Health = 90, Reallocated = 8, Pending = 0, Written = 1000 };
+            var now = new DiskRecord { When = new DateTime(2026, 12, 1), Serial = "wd-1234", Model = "WDC", Health = 80, Reallocated = 16, Pending = 0, Written = 5_000_001_000 };
+            var c = DiskRecord.Compare(old, now);
+            Check(c.HasValue && c.Value.worse && c.Value.text.Contains("+8 secteur") && c.Value.text.Contains("5 Go"), "dégradation : " + c?.text);
+            now.Reallocated = 8;
+            c = DiskRecord.Compare(old, now);
+            Check(c.HasValue && !c.Value.worse, "valeur élevée mais stable : pas d'alerte");
+            Check(DiskRecord.Compare(old, new DiskRecord { When = now.When, Serial = "AUTRE" }) == null, "autre disque : rien à comparer");
+            var r = DiskRecord.Parse(now.Line());
+            Check(r.When == now.When && r.Serial == now.Serial && r.Written == now.Written && r.LifeLeft == null && r.Reallocated == 8, "relevé enregistré et relu");
+            Check(DiskRecord.Parse("abîmé") == null, "ligne abîmée");
+            old.LifeLeft = 60; now.LifeLeft = 20;
+            c = DiskRecord.Compare(old, now);
+            Check(c.Value.worse && c.Value.text.Contains("fin de vie"), "usure rapide signalée");
+        }
+
+        static void Crashes()
+        {
+            var t = new DateTime(2026, 12, 1, 10, 0, 0);
+            var list = new List<(DateTime, bool, long)>
+            {
+                (t, true, 0x124), (t.AddMinutes(1), true, 0x124), (t.AddMinutes(1), false, 0),      // un écran bleu, trois traces
+                (t.AddHours(5), false, 0), (t.AddHours(5).AddMinutes(2), false, 0),                 // une coupure, deux traces
+                (t.AddHours(8), true, 0x1A), (t.AddHours(8).AddMinutes(5), true, 0x50),             // deux écrans bleus différents, rapprochés
+            };
+            var keep = CrashRules.OnePerCrash(list);
+            Check(keep.Count == 4, "4 plantages et pas 7 (" + string.Join(",", keep) + ")");
+            Check(keep.Count(i => list[i].Item2) == 3, "3 écrans bleus");
+            var head = new byte[0x40];
+            System.Text.Encoding.ASCII.GetBytes("PAGEDUMP").CopyTo(head, 0);
+            head[0x20] = 0x4C; head[0x21] = 0x01; head[0x28] = 0xD1;
+            Check(CrashRules.DumpCode(head) == 0xD1, "minidump 32 bits");
+            System.Text.Encoding.ASCII.GetBytes("PAGEDU64").CopyTo(head, 0);
+            head[0x38] = 0x9F;
+            Check(CrashRules.DumpCode(head) == 0x9F, "minidump 64 bits");
+            Check(CrashRules.Leads(new long[] { 0x1AB }, 0).Count == 0, "0x1AB n'est pas 0x1A");
+            Check(CrashRules.Leads(new long[] { 0x124 }, 0).Count == 1 && CrashRules.Leads(new long[0], 2).Count == 1, "pistes");
+        }
+
+        const long Mib = 2048;   // 1 Mio en secteurs de 512 octets
+
+        /// <summary>Disque Windows typique : EFI, MSR, C:, récupération.</summary>
+        static DiskTable WindowsDisk(long cMib, long recoveryGapMib = 0)
+        {
+            var t = new DiskTable { IsGpt = true, Mbr = new byte[512], DiskId = Guid.NewGuid() };
+            long at = Mib;
+            void Add(Guid type, long mib, long gap = 0)
+            {
+                at += gap * Mib;
+                t.Entries.Add(new DiskTable.Entry { Slot = t.Entries.Count, Type = type, Id = Guid.NewGuid(), Start = at, End = at + mib * Mib - 1 });
+                at += mib * Mib;
+            }
+            Add(DiskTable.EfiType, 100); Add(DiskTable.MsrType, 16); Add(DiskTable.DataType, cMib); Add(DiskTable.RecoveryType, 700, recoveryGapMib);
+            return t;
+        }
+
+        static byte[] Disk(DiskTable t, long sectors)
+        {
+            var d = new byte[sectors * 512];
+            foreach (var (lba, data) in t.Build(sectors)) Array.Copy(data, 0, d, lba * 512, data.Length);
+            return d;
+        }
+
+        static Func<long, int, byte[]> Reader(byte[] d) => (lba, n) => { var b = new byte[n * 512]; Array.Copy(d, lba * 512, b, 0, b.Length); return b; };
+
+        static void CloneGpt()
+        {
+            Check(DiskTable.Crc32(System.Text.Encoding.ASCII.GetBytes("123456789"), 0, 9) == 0xCBF43926, "CRC32 de référence");
+            var t = WindowsDisk(20);
+            long sectors = 1000 * Mib;
+            var d = Disk(t, sectors);
+            var r = DiskTable.Read(Reader(d), 512, sectors);
+            Check(r.IsGpt && r.Entries.Count == 4 && r.DiskId == t.DiskId, "relecture de la table");
+            Check(r.Entries[2].Id == t.Entries[2].Id && r.Entries[2].Start == t.Entries[2].Start && r.Entries[2].End == t.Entries[2].End, "partition identique");
+            // Table principale abîmée : la copie de secours sert
+            d[512 + 60] ^= 0xFF;
+            Check(DiskTable.Read(Reader(d), 512, sectors).Entries.Count == 4, "copie de secours");
+            d[(sectors - 1) * 512 + 60] ^= 0xFF;
+            bool refused = false;
+            try { DiskTable.Read(Reader(d), 512, sectors); } catch (InvalidOperationException) { refused = true; }
+            Check(refused, "deux tables abîmées : refusé");
+            refused = false;
+            try { DiskTable.Read(Reader(new byte[1024 * 512]), 512, 1024); } catch (InvalidOperationException) { refused = true; }
+            Check(refused, "disque vierge : refusé");
+        }
+
+        static void NoOverlap(ClonePlan p, long last, string name)
+        {
+            long end = 0;
+            foreach (var m in p.Moves.OrderBy(x => x.To.Start))
+            {
+                Check(m.To.Start > end, name + " : pas de chevauchement");
+                Check(m.To.Start % Mib == 0, name + " : aligné sur 1 Mio");
+                Check(m.To.Sectors >= m.From.Sectors, name + " : aucune partition rétrécie");
+                end = m.To.End;
+            }
+            Check(end <= last, name + " : tient sur le disque");
+        }
+
+        static void ClonePlans()
+        {
+            // Même taille : rien ne bouge
+            var t = WindowsDisk(20000);
+            long size = 20817 * Mib + 40;
+            var p = ClonePlan.Make(t, size, 2, true);
+            Check(p.Problem == null && p.Moves.All(m => !m.Shifted && !m.Grows), "même taille : identique");
+
+            // Disque plus grand : C: grandit, la récupération va au bout
+            long big = 60000 * Mib;
+            p = ClonePlan.Make(t, big, 2, true);
+            NoOverlap(p, t.LastUsable(big), "plus grand");
+            Check(p.Moves[2].Grows && !p.Moves[2].Shifted, "C: agrandi sur place");
+            Check(p.Moves[3].Shifted && !p.Moves[3].Grows, "récupération déplacée sans changer de taille");
+            Check(t.LastUsable(big) - p.Moves[3].To.End < 2 * Mib, "tout l'espace est utilisé");
+            p = ClonePlan.Make(t, big, 2, false);
+            Check(p.Moves.All(m => !m.Shifted && !m.Grows), "sans agrandir : identique");
+
+            // Disque plus petit, C: déjà réduit (trou avant la récupération) : on resserre
+            t = WindowsDisk(20000, 30000);
+            long small = 25000 * Mib;
+            p = ClonePlan.Make(t, small, 2, true);
+            Check(p.Problem == null, "plus petit : possible");
+            NoOverlap(p, t.LastUsable(small), "plus petit");
+            Check(p.Moves[2].Grows, "C: reprend la place qui reste");
+
+            // Trop petit : combien il manque
+            p = ClonePlan.Make(t, 15000 * Mib, 2, true);
+            Check(p.Problem != null && p.MissingBytes > 5000L * 1024 * 1024 && p.MissingBytes < 7000L * 1024 * 1024, "trop petit : " + p.MissingBytes / 1048576 + " Mio manquants");
+
+            // Nouveaux identifiants (disque de données) ou les mêmes (disque Windows)
+            p = ClonePlan.Make(t, small, 2, false);
+            var same = p.Result(t, false, Guid.NewGuid);
+            Check(same.DiskId == t.DiskId && same.Entries[2].Id == t.Entries[2].Id, "identifiants gardés");
+            var other = p.Result(t, true, Guid.NewGuid);
+            Check(other.DiskId != t.DiskId && other.Entries[2].Id != t.Entries[2].Id && other.Entries[2].Type == t.Entries[2].Type, "nouveaux identifiants");
+            // La table écrite sur le petit disque se relit
+            var r = DiskTable.Read(Reader(Disk(other, 60 * Mib)), 512, 60 * Mib);
+            Check(r.Entries.Count == 4 && r.DiskId == other.DiskId, "table du nouveau disque relue");
+        }
+
+        static void CloneMbr()
+        {
+            var t = new DiskTable { Mbr = new byte[512] };
+            t.Mbr[510] = 0x55; t.Mbr[511] = 0xAA; t.Mbr[0] = 0x33; t.Mbr[440] = 0x12;
+            t.Entries.Add(new DiskTable.Entry { Slot = 0, MbrType = 7, Active = true, Start = Mib, End = 101 * Mib - 1 });
+            t.Entries.Add(new DiskTable.Entry { Slot = 1, MbrType = 7, Start = 101 * Mib, End = 1000 * Mib - 1 });
+            var r = DiskTable.Read(Reader(Disk(t, 1100 * Mib)), 512, 1100 * Mib);
+            Check(!r.IsGpt && r.Entries.Count == 2 && r.Entries[0].Active && !r.Entries[1].Active, "table MBR relue");
+            Check(r.Mbr[0] == 0x33 && r.Mbr[440] == 0x12, "programme de démarrage et signature gardés");
+            var p = ClonePlan.Make(t, 3000 * Mib, 1, true);
+            Check(p.Moves[1].Grows && !p.Moves[1].Shifted, "dernière partition agrandie");
+            p = ClonePlan.Make(t, 3000 * Mib, 0, true);
+            Check(!p.Grows, "MBR : une partition du milieu n'est pas agrandie");
+            p = ClonePlan.Make(t, 500 * Mib, 1, true);
+            Check(p.Problem != null, "MBR : disque trop petit refusé (rien n'est déplacé)");
+            // Au-delà de 2 To, un disque MBR ne sait plus compter
+            p = ClonePlan.Make(t, 6_000_000_000L, 1, true);
+            Check(p.Moves[1].To.End < 0xFFFFFFFFL, "MBR : limité à 2 To");
+        }
+
+        static void CloneExtents()
+        {
+            const int C = 4096;
+            // 32 clusters : 0-7 occupés, 8-15 libres, 16 occupé, 17-31 libres
+            var e = UsedMap.Extents(new byte[] { 0xFF, 0, 0x01, 0 }, 32, C, 33 * C, 0);
+            Check(e.Count == 3 && e[0] == (0, 8 * C) && e[1] == (16 * C, C) && e[2] == (32 * C, C), "zones exactes, fin comprise");
+            e = UsedMap.Extents(new byte[] { 0xFF, 0, 0x01, 0 }, 32, C, 32 * C, 1 << 20);
+            Check(e.Count == 1 && e[0] == (0, 17 * C), "petits trous réunis");
+            e = UsedMap.Extents(new byte[] { 0, 0 }, 10, C, 10 * C, 0);
+            Check(e.Count == 0, "partition vide");
+            // Comparaison avec un calcul naïf sur des cartes au hasard
+            var rnd = new Random(42);
+            for (int n = 0; n < 200; n++)
+            {
+                int clusters = rnd.Next(1, 400);
+                var bits = new byte[(clusters + 7) / 8];
+                for (int i = 0; i < clusters; i++) if (rnd.Next(3) == 0) bits[i >> 3] |= (byte)(1 << (i & 7));
+                var covered = new bool[clusters];
+                foreach (var (o, l) in UsedMap.Extents(bits, clusters, C, (long)clusters * C, rnd.Next(4) * C))
+                    for (long k = o / C; k < (o + l) / C; k++) covered[k] = true;
+                for (int i = 0; i < clusters; i++)
+                    if ((bits[i >> 3] >> (i & 7) & 1) != 0 && !covered[i]) { Check(false, "cluster occupé oublié (essai " + n + ")"); return; }
+            }
+            Check(true, "aucun cluster occupé oublié");
+            var boot = new byte[512];
+            System.Text.Encoding.ASCII.GetBytes("NTFS    ").CopyTo(boot, 3);
+            BitConverter.GetBytes((ushort)512).CopyTo(boot, 0x0B); boot[0x0D] = 8; BitConverter.GetBytes(204799L).CopyTo(boot, 0x28);
+            Check(UsedMap.Ntfs(boot) == (4096, 25599), "NTFS : taille et nombre de clusters");
+            boot[0x0D] = 0xF4;   // 2^12 secteurs : clusters de 2 Mo
+            Check(UsedMap.Ntfs(boot)?.clusterSize == 2 * 1024 * 1024, "NTFS : gros clusters");
+            System.Text.Encoding.ASCII.GetBytes("-FVE-FS-").CopyTo(boot, 3);
+            Check(UsedMap.Ntfs(boot) == null, "BitLocker : copie complète");
+        }
+
+        static void Search()
+        {
+            string First(string q) => ActionIndex.Find(q).FirstOrDefault()?.Label ?? "";
+            Check(First("ecran bleu") == "Écrans bleus et plantages", "« ecran bleu » : " + First("ecran bleu"));
+            Check(First("imprimante") == "Imprimante bloquée", "« imprimante »");
+            Check(First("cloner") == "Cloner un disque", "« cloner »");
+            Check(ActionIndex.Find("wifi").Count >= 3, "« wifi » trouve plusieurs outils");
+            Check(ActionIndex.Find("wi-fi").Count >= 3, "« wi-fi » aussi");
+            Check(First("bsod") == "Écrans bleus et plantages", "« bsod »");
+            Check(!SafetyRules.HasWord("Industrial Tools", new[] { "trial" }) && SafetyRules.HasWord("Office Trial", new[] { "trial" }), "mot entier seulement");
+            Check(SafetyRules.HasWord("Booking.com", new[] { "booking.com" }) && SafetyRules.HasWord("AVG Antivirus", new[] { "avg" }), "mots avec point ou majuscules");
+            Check(SafetyRules.IsOddStartupFolder(@"C:\Users\a\AppData\Roaming\x.exe") && !SafetyRules.IsOddStartupFolder(@"C:\Users\a\AppData\Local\Discord\Update.exe"), "dossier inhabituel au démarrage");
+            Check(SafetyRules.IsScript(@"C:\a\B.VBS") && !SafetyRules.IsScript(@"C:\a\b.exe"), "script au démarrage");
+            Check(First("son") == "Plus de son", "« son » : " + First("son"));
+            Check(ActionIndex.Find("xyzxyz").Count == 0, "rien trouvé");
+            Check(ActionIndex.Find("  ").Count == 0, "recherche vide");
+        }
+
+        static void SessionRoundTrip()
+        {
+            var d = new SessionData
+            {
+                Started = new DateTime(2026, 12, 21, 14, 5, 0), Saved = new DateTime(2026, 12, 21, 15, 0, 30), Client = "Mme Dupont\tTest",
+                Notes = "Ligne 1\nC:\\nouveau \\ fin\n", PcLine = "PC · 16 Go", CheckTime = new DateTime(2026, 12, 21, 14, 10, 0),
+                First = new List<Check2> { Check2.Of("Disque", HealthLevel.Bad, "Mauvais", "Remplacer") },
+                Last = new List<Check2> { Check2.Of("Disque", HealthLevel.Good, "Neuf") },
+                Report = "Rapport.html", ReportLine = "2026-12-21 14:30\tMme Dupont\tRésumé\tRapport.html",
+            };
+            d.Log.Add(new SessionData.LogLine { Time = new DateTime(2026, 12, 21, 14, 20, 0), Level = HealthLevel.Good, Area = "Nettoyage", Text = "2 Go libérés" });
+            var r = SessionData.Read(d.Write());
+            Check(r != null && r.Client == d.Client && r.Notes == d.Notes, "client et notes identiques");
+            Check(r.Started == d.Started && r.Saved == d.Saved && r.CheckTime == d.CheckTime, "dates identiques");
+            Check(r.First.Count == 1 && r.First[0].Level == HealthLevel.Bad && r.First[0].Advice == "Remplacer", "premier bilan");
+            Check(r.Last.Count == 1 && r.Last[0].Level == HealthLevel.Good, "dernier bilan");
+            Check(r.Log.Count == 1 && r.Log[0].Text == "2 Go libérés" && r.ReportLine == d.ReportLine, "journal et rapport");
+            Check(SessionData.Read("n'importe quoi") == null, "fichier étranger refusé");
+            Check(SessionData.Read("version\t1\nfait\tpas une date\tGood\ta\tb") is SessionData bad && bad.Log.Count == 0, "ligne abîmée ignorée");
+            Check(Check2.FixFor(Check2.Of("Espace C:", HealthLevel.Bad, ""), false)?.module == "Nettoyage", "constat vers écran");
+            Check(Check2.FixFor(Check2.Of("Espace C:", HealthLevel.Good, ""), false) == null, "rien à régler quand tout va bien");
+            Check(Check2.ClientAdvice(Check2.Of("x", HealthLevel.Bad, "", "Module Nettoyage.")) == "", "conseil technique pas montré au client");
+        }
 
         static void Formats()
         {
@@ -236,6 +530,42 @@ namespace Rsolve.Tests
             Check(SpeedTest.Verdict(new DiskInfo { Bus = "SATA", IsSsd = true }, L(250)).level == HealthLevel.Caution, "SSD SATA bridé");
             Check(SpeedTest.Verdict(new DiskInfo { Bus = "USB" }, L(35)).level == HealthLevel.Caution, "USB 2");
             Check(SpeedTest.Verdict(new DiskInfo { Bus = "SATA", IsHdd = true }, L(150)).level == HealthLevel.Good, "disque dur normal");
+        }
+
+        static void Surface()
+        {
+            (HealthLevel level, string text) V(int fast, int slow, int verySlow, int bad, long total, bool quick = false)
+                => SurfaceRules.Verdict(new[] { 0, fast, 0, slow, verySlow, bad }, fast + slow + verySlow + bad, total, quick);
+            Check(V(1000, 0, 0, 0, 1000).level == HealthLevel.Good, "test complet sans défaut : bon");
+            Check(V(30, 0, 0, 0, 1000).level == HealthLevel.Unknown && V(30, 0, 0, 0, 1000).text.Contains("3 %"), "test arrêté à 3 % : jamais « bon état »");
+            Check(V(1, 0, 0, 0, 1000000).text.Contains("moins de 1 %"), "test à peine commencé");
+            Check(V(30, 0, 0, 1, 1000).level == HealthLevel.Bad, "zone illisible, même sur un test partiel : abîmé");
+            Check(V(1000000, 200, 5, 0, 1000205).level == HealthLevel.Good, "200 blocs lents sur un million : normal");
+            Check(V(3800, 200, 0, 0, 4000, true).level == HealthLevel.Caution, "200 blocs lents sur 4 000 : à surveiller");
+            Check(V(4000, 0, 0, 0, 4000, true).text.Contains("échantillon"), "test rapide : le dit");
+            Check(SurfaceRules.Verdict(new int[6], 0, 1000, false).level == HealthLevel.Unknown, "rien lu : pas de conclusion");
+            Check(SurfaceRules.StateOf(false, 1) == 5 && SurfaceRules.StateOf(true, 10) == 1 && SurfaceRules.StateOf(true, 200) == 3 && SurfaceRules.StateOf(true, 900) == 4, "états d'un bloc");
+            Check(SurfaceRules.IsGone(1167) && SurfaceRules.IsGone(21) && !SurfaceRules.IsGone(23) && !SurfaceRules.IsGone(1117) && !SurfaceRules.IsGone(0), "débranché (1167) n'est pas illisible (23, 1117)");
+        }
+
+        static void Dock()
+        {
+            Rsolve.Core.Check P(string area, HealthLevel l) => new Rsolve.Core.Check { Area = area, Level = l, Text = "" };
+            Check(Rsolve.Core.Check.Headline(new[] { P("Disque", HealthLevel.Good), P("TPM", HealthLevel.Unknown) }) == "Tout est en ordre", "tout va bien");
+            Check(Rsolve.Core.Check.Headline(new[] { P("Disque", HealthLevel.Unknown) }) != "Tout est en ordre", "santé de disque illisible : jamais « tout est en ordre »");
+            Check(BitConverter.ToString(UsbDock.Cdb(0xB0, 0xD0, false)) == "A1-08-0E-D0-01-00-4F-C2-A0-B0-00-00", "SMART par la commande 12 octets");
+            Check(BitConverter.ToString(UsbDock.Cdb(0xB0, 0xD0, true)) == "85-08-0E-00-D0-00-01-00-00-00-4F-00-C2-A0-B0-00", "SMART par la commande 16 octets");
+            Check(BitConverter.ToString(UsbDock.Cdb(0xEC, 0, false)) == "A1-08-0E-00-01-00-00-00-A0-EC-00-00", "identité du disque");
+            var smart = new byte[512]; smart[0] = 16; smart[2] = 5; smart[5] = 100;
+            Check(!UsbDock.IsValidSmart(smart) && !UsbDock.IsValidSmart(new byte[512]) && !UsbDock.IsValidSmart(null), "réponse fausse ou vide refusée");
+            smart[511] = (byte)(256 - 121);
+            Check(UsbDock.IsValidSmart(smart), "somme de contrôle juste acceptée");
+            var id = new byte[512];
+            void Put(int word, int words, string t) { t = t.PadRight(words * 2); for (int i = 0; i < words * 2; i++) id[word * 2 + (i ^ 1)] = (byte)t[i]; }
+            Put(27, 20, "Samsung SSD 870 EVO 1TB"); Put(10, 10, "S6PTNM0T123456"); Put(23, 4, "SVT02B6Q"); id[434] = 1;
+            var real = UsbDock.ParseIdentify(id);
+            Check(real.Model == "Samsung SSD 870 EVO 1TB" && real.Serial == "S6PTNM0T123456" && real.Firmware == "SVT02B6Q" && real.Rotation == 1, "vrai disque lu : " + real.Model);
+            Check(UsbDock.ParseIdentify(new byte[512]) == null, "identité vide refusée");
         }
 
         static void Safety()

@@ -9,6 +9,22 @@ namespace Rsolve.Disks
     /// <summary>Liste les disques physiques et lit tout ce qu'ils savent dire sur eux-mêmes.</summary>
     public static class DiskScanner
     {
+        /// <summary>Dernière lecture complète (reprise dans la fiche du PC au moment du rapport).</summary>
+        public static List<DiskInfo> Last { get; private set; }
+
+        /// <summary>Compare avec les passages précédents sur ce PC : une valeur qui bouge compte plus qu'une valeur élevée.</summary>
+        static void ApplyTrend(DiskInfo d)
+        {
+            if (!d.HasSmart && !d.LifeLeft.HasValue) return;
+            var now = DiskRecord.Of(d);
+            var change = DiskRecord.Compare(DiskRecord.Reference(ClientFiles.DiskRecords(ClientFiles.Current), now), now);
+            if (change == null) return;
+            d.Trend = change.Value.text;
+            if (!change.Value.worse) return;
+            d.Problems.Insert(0, "Le disque se dégrade. " + d.Trend);
+            if (d.Level == HealthLevel.Good) d.Level = HealthLevel.Caution;
+        }
+
         public static List<DiskInfo> Scan(Action<string> log)
         {
             var disks = ListDisks(log);
@@ -20,9 +36,11 @@ namespace Rsolve.Disks
                 try { ReadVolumes(d); } catch { }
                 HealthEvaluator.Evaluate(d);
                 try { FirmwareAdvisor.Apply(d); } catch { }
+                try { ApplyTrend(d); } catch { }
                 log?.Invoke("Disque " + d.Number + " : " + d.Title + " · santé " + (d.Level == HealthLevel.Unknown ? "inconnue" : d.Health + " %"));
             }
-            return disks.OrderBy(d => d.Number).ToList();
+            Last = disks.OrderBy(d => d.Number).ToList();
+            return Last;
         }
 
         static List<DiskInfo> ListDisks(Action<string> log)
@@ -105,11 +123,21 @@ namespace Rsolve.Disks
                 return;
             }
 
-            d.Attributes = SmartReader.ReadAta(d.Number, out err);
+            d.Attributes = SmartReader.ReadAta(d.Number, d.Bus == "USB", out var real, out err);
             d.SmartError = err;
+            if (real != null)
+            {
+                // Derrière un dock : le vrai disque, pas le nom du dock
+                d.Model = real.Model;
+                if (real.Serial.Length > 0) d.Serial = real.Serial;
+                if (real.Firmware.Length > 0) d.Firmware = real.Firmware;
+                d.IsSsd = real.Rotation == 1 || d.IsSsd && real.Rotation == 0;
+                d.IsHdd = real.Rotation > 1 || d.IsHdd && real.Rotation == 0;
+                d.Kind = KindName(d);
+            }
             if (d.Attributes == null) return;
 
-            var a = d.Attributes.ToDictionary(x => x.Id, x => x);
+            var a = d.Attributes.GroupBy(x => x.Id).ToDictionary(g => g.Key, g => g.First());
             long? Raw(byte id, int bytes = 6)
             {
                 if (!a.TryGetValue(id, out var x)) return null;

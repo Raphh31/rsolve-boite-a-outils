@@ -17,7 +17,8 @@ namespace Rsolve.Modules
         readonly Card _info = new Card("Ce PC");
         readonly Card _license = new Card("Licence Windows");
         readonly Card _battery = new Card("Batterie");
-        readonly TextBox _avConsole = Ui.Console();
+        readonly Card _ram = new Card("Barrettes de mémoire");
+        readonly RButton _copy = new RButton("Copier les infos") { Enabled = false };
         string _key = "";
 
         public override string Title => "Système";
@@ -27,34 +28,25 @@ namespace Rsolve.Modules
             Controls.Add(_page);
             _page.Add(Ui.Label("Système", Theme.H1));
             _page.Add(Ui.Muted("L'essentiel du PC en un coup d'œil, et les outils de contrôle intégrés à Windows."));
+            _page.Add(Ui.Row(_copy));
             _page.Add(_info);
+            _page.Add(_ram);
             _page.Add(_license);
             _page.Add(_battery);
 
             var mem = new Card("Test de la mémoire (RAM)",
                 "Lance l'outil de diagnostic mémoire de Windows. Le PC redémarre et teste la RAM pendant 10 à 20 minutes, le résultat s'affiche à la session suivante.");
             var memBtn = new RButton("Planifier le test");
-            memBtn.Click += (s, e) => Runner.Open(Runner.Sys("mdsched.exe"));
+            memBtn.Click += (s, e) => Runner.Tool(Runner.Sys("mdsched.exe"));
             mem.Controls.Add(Ui.Row(memBtn));
             if (!Env.IsWinPE) _page.Add(mem);
-
-            var av = new Card("Analyse antivirus (Microsoft Defender)",
-                "Analyse rapide : les endroits où les virus se cachent le plus (quelques minutes). Complète : tout le disque (long). Pense à mettre à jour les signatures avant.");
-            var quick = new RButton("Analyse rapide", true);
-            var full = new RButton("Analyse complète");
-            var update = new RButton("Mettre à jour les signatures");
-            quick.Click += async (s, e) => await Defender("-Scan -ScanType 1", quick);
-            full.Click += async (s, e) => await Defender("-Scan -ScanType 2", full);
-            update.Click += async (s, e) => await Defender("-SignatureUpdate", update);
-            av.Controls.Add(Ui.Row(quick, full, update));
-            av.Controls.Add(_avConsole);
-            if (!Env.IsWinPE) _page.Add(av);
         }
 
         public override async void OnFirstShow()
         {
             var data = await Task.Run(() => Collect());
             FillInfo(data);
+            FillRam(data);
             FillLicense(data);
             FillBattery(data);
         }
@@ -62,6 +54,8 @@ namespace Rsolve.Modules
         class Data
         {
             public List<KeyValuePair<string, string>> Info = new List<KeyValuePair<string, string>>();
+            public List<KeyValuePair<string, string>> Ram = new List<KeyValuePair<string, string>>();
+            public string RamAdvice = "";
             public string Edition = "", Activation = "", OemKey = "";
             public bool HasBattery;
             public long DesignMwh, FullMwh;
@@ -115,6 +109,9 @@ namespace Rsolve.Modules
             }
             catch (Exception ex) { d.Info.Add(KV("Erreur", ex.Message)); }
 
+            try { CollectRam(d); } catch { }
+            try { if (!Env.IsWinPE) d.Info.Add(KV("Windows 11", Windows11(d.Edition))); } catch { }
+
             // Clé gravée dans le BIOS (PC vendus avec Windows) et état d'activation
             try
             {
@@ -167,13 +164,86 @@ namespace Rsolve.Modules
             return d;
         }
 
+        /// <summary>Barrettes présentes, emplacements libres et vitesse réelle : ce qu'il faut savoir avant de commander de la RAM.</summary>
+        static void CollectRam(Data d)
+        {
+            var sticks = Wmi.Query("SELECT * FROM Win32_PhysicalMemory");
+            var arrays = Wmi.Query("SELECT MemoryDevices, MaxCapacity, MaxCapacityEx FROM Win32_PhysicalMemoryArray");
+            var slots = (int)arrays.Sum(x => Wmi.Long(x, "MemoryDevices") ?? 0);
+            var types = new Dictionary<long, string> { { 20, "DDR" }, { 21, "DDR2" }, { 24, "DDR3" }, { 26, "DDR4" }, { 30, "LPDDR4" }, { 34, "DDR5" }, { 35, "LPDDR5" } };
+            string type = "";
+            bool slow = false, soldered = false;
+            foreach (var m in sticks)
+            {
+                if (types.TryGetValue(Wmi.Long(m, "SMBIOSMemoryType") ?? 0, out var t)) type = t;
+                long rated = Wmi.Long(m, "Speed") ?? 0, real = Wmi.Long(m, "ConfiguredClockSpeed") ?? 0;
+                if (real > 0 && rated > real + 100) slow = true;
+                var form = Wmi.Long(m, "FormFactor") ?? 0;
+                if (form == 0 || type.StartsWith("LP")) soldered = true;
+                var part = (Wmi.Str(m, "Manufacturer") + " " + Wmi.Str(m, "PartNumber")).Trim();
+                d.Ram.Add(KV(Wmi.Str(m, "DeviceLocator"), Fmt.Size(Wmi.Long(m, "Capacity") ?? 0, false) + (type.Length > 0 ? " " + type : "")
+                    + (real > 0 ? " à " + real + " MT/s" : "") + (real > 0 && rated > real + 100 ? " (prévue pour " + rated + ")" : "") + (part.Length > 0 && !part.StartsWith("Unknown") ? " · " + part : "")));
+            }
+            if (sticks.Count == 0) return;
+            var max = arrays.Sum(x => Wmi.Long(x, "MaxCapacityEx") ?? Wmi.Long(x, "MaxCapacity") ?? 0) * 1024;
+            var free = slots - sticks.Count;
+            var advice = new List<string>();
+            if (type.StartsWith("LP")) advice.Add("Mémoire soudée (" + type + ") : elle ne peut pas être augmentée.");
+            else if (free > 0) advice.Add(free + " emplacement(s) libre(s) sur " + slots + (max > 0 && max < 4L << 40 ? " (maximum annoncé : " + Fmt.Size(max, false) + ")" : "") + ". Prends la même norme" + (type.Length > 0 ? " (" + type + ")" : "") + " et si possible la même vitesse.");
+            else if (slots > 0) advice.Add("Tous les emplacements sont pris" + (soldered ? " (une partie est peut-être soudée)" : " : pour augmenter, il faut remplacer des barrettes") + ".");
+            if (sticks.Count == 1 && free > 0 && !type.StartsWith("LP")) advice.Add("Une seule barrette : en ajouter une identique active le double canal, sensible en jeu et sur une puce graphique intégrée.");
+            if (slow) advice.Add("La mémoire tourne moins vite que prévu : profil XMP / EXPO à activer dans le BIOS (PC fixe), sauf si le PC est instable.");
+            d.RamAdvice = string.Join(" ", advice);
+        }
+
+        /// <summary>Compatibilité avec Windows 11 : avis de Windows lui-même quand il l'a déjà calculé, sinon les deux critères qui bloquent le plus.</summary>
+        static string Windows11(string edition)
+        {
+            if (edition.Contains("Windows 11")) return "déjà installé";
+            if (edition.Contains("Server")) return "sans objet";
+            var tpm2 = false;
+            try { tpm2 = Wmi.Query("SELECT SpecVersion FROM Win32_Tpm", @"root\cimv2\Security\MicrosoftTpm").Any(t => Wmi.Str(t, "SpecVersion").StartsWith("2")); } catch { }
+            var uefi = false;
+            using (var k = Microsoft.Win32.Registry.LocalMachine.OpenSubKey(@"SYSTEM\CurrentControlSet\Control\SecureBoot\State")) uefi = k != null;
+            using (var k = Microsoft.Win32.Registry.LocalMachine.OpenSubKey(@"SOFTWARE\Microsoft\Windows NT\CurrentVersion\AppCompatFlags\TargetVersionUpgradeExperienceIndicators"))
+                foreach (var name in (k?.GetSubKeyNames() ?? new string[0]).OrderByDescending(n => n))
+                    using (var v = k.OpenSubKey(name))
+                    {
+                        var upg = v?.GetValue("UpgEx") as string ?? "";
+                        if (upg.Equals("Green", StringComparison.OrdinalIgnoreCase)) return "compatible d'après Windows";
+                        if (upg.Equals("Red", StringComparison.OrdinalIgnoreCase) && tpm2 && uefi) return "refusé par Windows (processeur trop ancien, le plus souvent)";
+                    }
+            return tpm2 && uefi ? "TPM 2.0 et UEFI présents ; reste à vérifier le processeur (Intel 8e génération, Ryzen 2000 ou plus récent)"
+                : "pas en l'état : " + (tpm2 ? "" : "TPM 2.0 absent ou désactivé dans le BIOS") + (!tpm2 && !uefi ? ", " : "") + (uefi ? "" : "démarrage en mode BIOS hérité au lieu d'UEFI");
+        }
+
         static DateTime? ParseWmiDate(string s)
         {
             if (string.IsNullOrEmpty(s) || s.Length < 14) return null;
             return DateTime.TryParseExact(s.Substring(0, 14), "yyyyMMddHHmmss", null, System.Globalization.DateTimeStyles.None, out var d) ? d : (DateTime?)null;
         }
 
-        void FillInfo(Data d) => _info.Controls.Add(Ui.KeyValues(d.Info));
+        void FillInfo(Data d)
+        {
+            _info.Controls.Add(Ui.KeyValues(d.Info));
+            _copy.Enabled = true;
+            _copy.Click += (s, e) =>
+            {
+                try
+                {
+                    Clipboard.SetText(string.Join(Environment.NewLine, d.Info.Concat(d.Ram).Select(kv => kv.Key + " : " + kv.Value)));
+                    _copy.Text = "Copié !";
+                }
+                catch { _copy.Text = "Copie impossible"; }
+            };
+        }
+
+        void FillRam(Data d)
+        {
+            if (d.Ram.Count == 0) { _ram.Controls.Add(Ui.Muted("Détail non disponible sur ce PC.")); return; }
+            _ram.Controls.Add(Ui.KeyValues(d.Ram));
+            if (d.RamAdvice.Length > 0) _ram.Controls.Add(Ui.Muted(d.RamAdvice));
+        }
 
         void FillLicense(Data d)
         {
@@ -225,22 +295,6 @@ namespace Rsolve.Modules
                 if (File.Exists(html)) Runner.Open(html);
             };
             _battery.Controls.Add(Ui.Row(report));
-        }
-
-        async Task Defender(string args, RButton button)
-        {
-            var exe = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "Windows Defender", "MpCmdRun.exe");
-            if (!File.Exists(exe)) { _avConsole.AppendText("Microsoft Defender introuvable (autre antivirus installé ?)." + Environment.NewLine); return; }
-            button.Enabled = false;
-            _avConsole.AppendText("> MpCmdRun " + args + Environment.NewLine);
-            var code = await Runner.RunAsync(exe, args, l => Safe(() => _avConsole.AppendText(l + Environment.NewLine)));
-            Safe(() =>
-            {
-                _avConsole.AppendText(code == 0 ? "Terminé, rien de détecté." + Environment.NewLine
-                    : code == 2 ? "Menaces détectées : ouvre Sécurité Windows pour les traiter." + Environment.NewLine
-                    : "Terminé (code " + code + ")." + Environment.NewLine);
-                button.Enabled = true;
-            });
         }
     }
 }

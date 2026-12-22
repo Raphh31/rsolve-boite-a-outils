@@ -52,14 +52,14 @@ namespace Rsolve.Modules
             public bool PicksSoftware;          // bouton « Choisir les logiciels »
             public Action<Ctx, List<Check>> Finish;
             public Card Card;
-            public RButton Go;
+            public RButton Go, Stop;
             public RButton Choice;
             public Label Summary;
             public VStack Leads;
         }
 
         readonly ScrollPage _page = new ScrollPage();
-        readonly TextBox _console = Ui.Console();
+        readonly LogBox _console = Ui.Console();
         readonly List<Scenario> _scenarios = new List<Scenario>();
         readonly ToolTip _tips = Ui.Tips();
         HashSet<string> _pack = new HashSet<string>(SoftwareModule.Pack.Where(p => p.on).Select(p => p.id), StringComparer.OrdinalIgnoreCase);
@@ -127,7 +127,9 @@ namespace Rsolve.Modules
             }
             sc.Go = new RButton("Lancer « " + sc.Name + " »", true);
             sc.Go.Click += async (s, e) => await RunAsync(sc);
-            var row = Ui.Row(sc.Go);
+            sc.Stop = new RButton("Arrêter après cette étape") { Visible = false };
+            sc.Stop.Click += (s, e) => { _stopAsked = true; sc.Stop.Enabled = false; sc.Stop.Text = "Arrêt après l'étape en cours…"; };
+            var row = Ui.Row(sc.Go, sc.Stop);
             if (sc.PicksSoftware)
             {
                 var pick = new RButton("Choisir les logiciels");
@@ -143,6 +145,8 @@ namespace Rsolve.Modules
             return card;
         }
 
+        bool _stopAsked;
+
         void PickSoftware()
         {
             var items = SoftwareModule.Pack.Select(p => (p.name, _pack.Contains(p.id))).ToArray();
@@ -151,7 +155,7 @@ namespace Rsolve.Modules
             _pack = new HashSet<string>(SoftwareModule.Pack.Where((p, i) => res[i]).Select(p => p.id), StringComparer.OrdinalIgnoreCase);
         }
 
-        void Log(string s) => Safe(() => _console.AppendText(s + Environment.NewLine));
+        void Log(string s) => _console.Line(s);
 
         static Task<Check> Bg(Func<Check> f) => Task.Run(f);
 
@@ -177,10 +181,13 @@ namespace Rsolve.Modules
             if (sc.Prepare != null && !sc.Prepare(ctx)) return;
 
             _busy = true;
+            _stopAsked = false;
+            sc.Stop.Text = "Arrêter après cette étape";
+            sc.Stop.Enabled = sc.Stop.Visible = true;
             foreach (var s in _scenarios) s.Go.Enabled = false;
             _console.Clear();
             sc.Summary.Visible = false;
-            sc.Leads.Controls.Clear();
+            Ui.Empty(sc.Leads);
             foreach (var st in sc.Steps)
             {
                 st.Result.Visible = false;
@@ -195,6 +202,7 @@ namespace Rsolve.Modules
                 {
                     foreach (var st in sc.Steps.Where(s => s.Box.Checked))
                     {
+                        if (_stopAsked) { st.State.Set("Pas faite", Theme.Muted, Theme.Surface2); continue; }
                         st.State.Set("En cours", Theme.Accent, Pill.SoftOf(Theme.Accent));
                         Log("— " + st.Title);
                         Check c;
@@ -215,6 +223,7 @@ namespace Rsolve.Modules
             finally
             {
                 _busy = false;
+                sc.Stop.Visible = false;
                 foreach (var s in _scenarios) s.Go.Enabled = true;
                 foreach (var st in sc.Steps) st.Box.Enabled = true;
             }
@@ -233,14 +242,24 @@ namespace Rsolve.Modules
         {
             var todo = results.Where(c => c.Level == HealthLevel.Bad || c.Level == HealthLevel.Caution)
                 .OrderByDescending(c => Check.Severity(c.Level)).ToList();
-            sc.Summary.Text = todo.Count == 0 ? "Terminé : rien à signaler" : "Terminé : " + todo.Count + " point(s) à voir";
+            sc.Summary.Text = _stopAsked ? "Arrêté avant la fin" + (todo.Count > 0 ? " : " + todo.Count + " point(s) à voir" : "") : todo.Count == 0 ? "Terminé : rien à signaler" : "Terminé : " + todo.Count + " point(s) à voir";
             sc.Summary.ForeColor = todo.Any(c => c.Level == HealthLevel.Bad) ? Theme.Danger : todo.Count > 0 ? Theme.Warning : Theme.Success;
             sc.Summary.Visible = true;
             int i = 1;
             foreach (var c in todo.Where(c => c.Advice.Length > 0))
                 sc.Leads.Controls.Add(Ui.Label(i++ + ". " + c.Area + " : " + c.Advice, Theme.Body, Theme.Text, true));
             if (ctx.Reboot)
-                sc.Leads.Controls.Add(Ui.Label("Redémarre le PC pour finir les installations.", Theme.Bold, Theme.Warning, true));
+            {
+                sc.Leads.Controls.Add(Ui.Label("Redémarre le PC pour finir les installations. Au retour, rouvre la boîte à outils : l'intervention reprend où elle en était.", Theme.Bold, Theme.Warning, true));
+                var reboot = new RButton("Redémarrer maintenant");
+                reboot.Click += (s, e) =>
+                {
+                    if (!Dialogs.Confirm(FindForm(), "Redémarrer le PC maintenant ? Enregistre d'abord ce qui est ouvert.", true)) return;
+                    Session.SaveNow();
+                    Runner.Tool(Runner.Sys("shutdown.exe"), "/r /t 3");
+                };
+                sc.Leads.Controls.Add(Ui.Row(reboot));
+            }
             if (ctx.Folder != null && Directory.Exists(ctx.Folder))
             {
                 var open = new RButton("Ouvrir le dossier");
@@ -479,13 +498,7 @@ namespace Rsolve.Modules
                 Hint = "Tout ce qu'il faut mettre de côté avant d'effacer Windows : données, pilotes, licence, liste des logiciels, imprimantes, BitLocker. Rangé dans un seul dossier sur ton disque de sauvegarde.",
                 Prepare = ctx =>
                 {
-                    string dest = null;
-                    try
-                    {
-                        using (var dlg = new FolderBrowserDialog { ShowNewFolderButton = true, Description = "Disque ou dossier où ranger la sauvegarde (pas le disque qui va être effacé)" })
-                            if (dlg.ShowDialog(ctx.Owner) == DialogResult.OK) dest = dlg.SelectedPath;
-                    }
-                    catch { dest = Dialogs.Text(ctx.Owner, "Destination", "Dossier où ranger la sauvegarde :"); }
+                    var dest = PathPicker.Folder(ctx.Owner, "Disque ou dossier où ranger la sauvegarde (pas le disque qui va être effacé)");
                     if (string.IsNullOrWhiteSpace(dest) || !Directory.Exists(dest)) return false;
                     var sys = Path.GetPathRoot(Environment.GetFolderPath(Environment.SpecialFolder.Windows));
                     if (string.Equals(Path.GetPathRoot(dest), sys, StringComparison.OrdinalIgnoreCase)
@@ -512,7 +525,9 @@ namespace Rsolve.Modules
                     if (od.Count > 0) { rel.Add(BackupJob.OneDriveRel); ctx.Log("OneDrive contient le Bureau ou les Documents (" + string.Join(", ", od) + ") : copié aussi."); }
                     var job = new BackupJob { Root = root, Profiles = profiles, RelPaths = rel, Browsers = true, Mail = true, Apps = false, Wifi = false, Others = false, Dest = ctx.Folder };
                     using (Operations.Begin("Sauvegarde des données"))
-                        if (!await job.RunAsync(ctx.Log)) return Check.Of("", HealthLevel.Bad, "Sauvegarde impossible (voir le journal).");
+                        if (!await job.RunAsync(ctx.Log)) return Check.Of("", HealthLevel.Bad, "Sauvegarde impossible ou incomplète (voir le journal). NE RIEN EFFACER.");
+                    if (job.Missing.Count > 0)
+                        return Check.Of("", HealthLevel.Bad, job.Missing.Count + " fichier(s) non copié(s), liste dans « Fichiers NON copiés.txt ».", "Les copier à la main avant d'effacer quoi que ce soit.");
                     if (job.NotCopied.Count > 0)
                         return Check.Of("", HealthLevel.Caution, "Données de " + string.Join(", ", profiles) + " copiées" + (job.Errors > 0 ? " (" + job.Errors + " avertissement(s))" : "") + ".",
                             "Demander au client pour ces dossiers hors des emplacements habituels, non copiés : " + string.Join(", ", job.NotCopied) + " (module Sauvegarde, case « Autres dossiers »).");
@@ -570,8 +585,12 @@ namespace Rsolve.Modules
                         + "- Wi-Fi : « netsh wlan add profile filename=\"fichier.xml\" ».\r\n", new UTF8Encoding(true));
                 }
                 catch { }
-                InterventionLog.Add("Avant réinstallation", results.Any(c => c.Level == HealthLevel.Bad) ? HealthLevel.Bad : HealthLevel.Good,
-                    "Données, pilotes, licence, logiciels et imprimantes mis de côté dans " + ctx.Folder + ".");
+                // On écrit seulement ce qui a vraiment été fait : une étape décochée ou ratée ne doit pas passer pour sauvegardée
+                var done = results.Where(c => c.Level == HealthLevel.Good || c.Level == HealthLevel.Caution).Select(c => c.Area.ToLowerInvariant()).Distinct().ToList();
+                var failed = results.Where(c => c.Level == HealthLevel.Bad).Select(c => c.Area.ToLowerInvariant()).Distinct().ToList();
+                InterventionLog.Add("Avant réinstallation", failed.Count > 0 ? HealthLevel.Bad : HealthLevel.Good,
+                    (done.Count > 0 ? "Mis de côté dans " + ctx.Folder + " : " + string.Join(", ", done) + "." : "Rien n'a été mis de côté.")
+                    + (failed.Count > 0 ? " À refaire : " + string.Join(", ", failed) + "." : ""));
             };
             return sc;
         }
@@ -588,6 +607,9 @@ namespace Rsolve.Modules
                     edition = k?.GetValue("EditionID") as string ?? "";
                     product = k?.GetValue("ProductName") as string ?? "";
                 }
+                // Le registre dit encore « Windows 10 » sur un Windows 11 : WMI donne le vrai nom
+                var caption = Wmi.Str(Wmi.Query("SELECT Caption FROM Win32_OperatingSystem").FirstOrDefault(), "Caption").Replace("Microsoft ", "");
+                if (caption.Length > 0) product = caption;
             }
             catch { }
             var activated = PcChecks.Activation()?.Level == HealthLevel.Good;

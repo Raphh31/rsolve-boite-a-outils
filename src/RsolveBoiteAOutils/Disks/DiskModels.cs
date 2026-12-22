@@ -54,6 +54,8 @@ namespace Rsolve.Disks
         public int Health;                // 0 à 100
         public HealthLevel Level = HealthLevel.Unknown;
         public List<string> Problems = new List<string>();
+        /// <summary>Évolution depuis un passage précédent (« Depuis le 12/03/2026 : +8 secteurs réalloués »).</summary>
+        public string Trend = "";
         public List<string> Advice = new List<string>();
         /// <summary>Alerte si le firmware est connu pour un défaut grave (vide sinon).</summary>
         public string FirmwareWarning = "";

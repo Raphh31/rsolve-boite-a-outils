@@ -38,7 +38,7 @@ namespace Rsolve.Modules
         readonly CheckBox _others = Ui.Check("Autres dossiers trouvés hors des emplacements habituels (liste après « Calculer la taille »)", false);
         readonly Label _oneDriveNote = Ui.Label("", Theme.Body, Theme.Warning, true);
         readonly TextBox _dest = Ui.Input();
-        readonly TextBox _console = Ui.Console();
+        readonly LogBox _console = Ui.Console();
         readonly Label _sizes = Ui.Muted("");
         readonly RButton _go = new RButton("Lancer la sauvegarde", true);
         readonly TextBox _restoreFrom = Ui.Input();
@@ -74,7 +74,7 @@ namespace Rsolve.Modules
             what.Controls.Add(_oneDriveNote);
             what.Controls.Add(Ui.Muted("Les mots de passe Wi-Fi sont écrits en clair dans la sauvegarde : coche seulement avec l'accord du client et garde le disque en lieu sûr. "
                                        + "Les mots de passe des navigateurs restent chiffrés : ils ne se récupèrent qu'avec la même session Windows ou via la synchronisation du compte Google / Microsoft / Firefox. "
-                                       + "Ferme les navigateurs et Outlook avant de lancer : un fichier ouvert ne peut pas être copié. "
+                                       + "Les fichiers ouverts sont copiés aussi (photo instantanée du disque), mais ferme Outlook et les navigateurs si tu peux. Chaque fichier est contrôlé après la copie. "
                                        + "OneDrive : seuls les fichiers présents sur le PC sont copiés (ceux « en ligne uniquement » sont déjà dans le cloud)."));
             what.Controls.Add(_sizes);
             var measure = new RButton("Calculer la taille");
@@ -86,17 +86,8 @@ namespace Rsolve.Modules
             _dest.Width = 360;
             var browse = new RButton("Parcourir");
             browse.Click += (s, e) => Browse(_dest);
-            var drives = new FlowLayoutPanel { AutoSize = true, BackColor = System.Drawing.Color.Transparent };
-            foreach (var d in DriveInfo.GetDrives().Where(x => x.IsReady && (x.DriveType == DriveType.Removable || x.DriveType == DriveType.Fixed)))
-            {
-                var label = d.Name.TrimEnd('\\') + " " + (string.IsNullOrEmpty(SafeLabel(d)) ? "" : SafeLabel(d) + " ") + "(" + Fmt.Size(d.AvailableFreeSpace) + " libres)";
-                var b = new RButton(label);
-                var root = d.RootDirectory.FullName;
-                b.Click += (s, e) => _dest.Text = root;
-                drives.Controls.Add(b);
-            }
             dst.Controls.Add(Ui.Row(_dest, browse));
-            dst.Controls.Add(drives);
+            dst.Controls.Add(_drives);
             dst.Controls.Add(Ui.Row(_go));
             dst.Controls.Add(_console);
             _page.Add(dst);
@@ -117,6 +108,26 @@ namespace Rsolve.Modules
 
         static string SafeLabel(DriveInfo d) { try { return d.VolumeLabel; } catch { return ""; } }
 
+        readonly FlowLayoutPanel _drives = Ui.Row();
+
+        /// <summary>Relu à chaque passage : le disque externe est souvent branché après l'ouverture de l'appli.</summary>
+        public override void OnShow()
+        {
+            Ui.Empty(_drives);
+            var sys = Root ?? "";
+            foreach (var d in DriveInfo.GetDrives().Where(x => { try { return x.IsReady && (x.DriveType == DriveType.Removable || x.DriveType == DriveType.Fixed); } catch { return false; } })
+                         // Ni WinPE lui-même, ni la partition qui fait démarrer la clé : la remplir l'empêcherait d'être mise à jour
+                         .Where(x => !(Env.IsWinPE && x.Name.StartsWith("X", StringComparison.OrdinalIgnoreCase)) && SafeLabel(x) != "WINPE")
+                         .OrderBy(x => string.Equals(x.Name, sys, StringComparison.OrdinalIgnoreCase)))
+            {
+                var name = SafeLabel(d);
+                var b = new RButton(d.Name.TrimEnd('\\') + " " + (name.Length == 0 ? "" : name + " ") + "(" + Fmt.Size(d.AvailableFreeSpace) + " libres)");
+                var root = d.RootDirectory.FullName;
+                b.Click += (s, e) => _dest.Text = root;
+                _drives.Controls.Add(b);
+            }
+        }
+
         public override void OnFirstShow()
         {
             foreach (var root in BackupJob.FindWindows()) _windows.Items.Add(root);
@@ -128,7 +139,7 @@ namespace Rsolve.Modules
 
         void LoadProfiles()
         {
-            _profiles.Controls.Clear();
+            Ui.Empty(_profiles);
             _restoreTo.Items.Clear();
             if (Root == null) return;
             try
@@ -163,30 +174,24 @@ namespace Rsolve.Modules
 
         void Browse(TextBox target)
         {
-            try
-            {
-                using (var dlg = new FolderBrowserDialog { ShowNewFolderButton = true })
-                    if (dlg.ShowDialog(FindForm()) == DialogResult.OK) target.Text = dlg.SelectedPath;
-            }
-            catch
-            {
-                var s = Dialogs.Text(FindForm(), "Dossier", "Chemin du dossier :", target.Text);
-                if (s != null) target.Text = s;
-            }
+            var dir = PathPicker.Folder(FindForm(), "Choisir un dossier", target.Text);
+            if (dir != null) target.Text = dir;
         }
 
-        void Log(string s) => Safe(() => _console.AppendText(s + Environment.NewLine));
+        void Log(string s) => _console.Line(s);
 
         async Task MeasureAsync()
         {
             var profiles = SelectedProfiles();
-            var folders = Folders.Where(f => f.Box.Checked).ToList();
             _sizes.Text = "Calcul…";
             var root = Root;
-            var total = await Task.Run(() =>
-                profiles.Sum(p => folders.Sum(f => BackupJob.SourcesOf(f.Name, f.RelPath, Path.Combine(root, "Users", p)).Sum(x => BackupJob.DirSize(x.src)))));
+            if (root == null || profiles.Count == 0) { _sizes.Text = "Coche au moins un utilisateur."; return; }
+            var job = NewJob(profiles, Path.GetTempPath());
+            var moved = new List<string>();
+            await Task.Run(() => job.Prepare(moved.Add));
+            var total = job.Bytes;
             var unusual = await Task.Run(() => BackupJob.UnusualFolders(root, profiles).Select(u => (u.label, size: BackupJob.DirSize(u.path))).Where(u => u.size >= 10_000_000).ToList());
-            var text = "Environ " + Fmt.Size(total, false) + " à copier pour " + profiles.Count + " utilisateur(s).";
+            var text = "Environ " + Fmt.Size(total, false) + " à copier pour " + profiles.Count + " utilisateur(s)." + (moved.Count > 0 ? "\n" + string.Join("\n", moved) : "");
             if (unusual.Count > 0)
                 text += "\nÀ vérifier avec le client, hors des dossiers habituels" + (_others.Checked ? " (seront copiés)" : " (cocher « Autres dossiers » pour les copier)") + " : "
                         + string.Join(", ", unusual.Select(u => u.label + " (" + Fmt.Size(u.size, false) + ")")) + ".";
@@ -205,25 +210,25 @@ namespace Rsolve.Modules
             var profiles = SelectedProfiles();
             if (profiles.Count == 0) { DarkMessageBox.Show(FindForm(), "Coche au moins un utilisateur.", "Rsolve"); return; }
 
-            var job = new BackupJob
-            {
-                Root = Root,
-                Profiles = profiles,
-                RelPaths = Folders.Where(x => x.Box.Checked).Select(x => x.RelPath).ToList(),
-                Browsers = _browsers.Checked,
-                Mail = _mail.Checked,
-                Others = _others.Checked,
-                Wifi = _wifi.Checked,
-                Apps = _apps.Checked,
-                Dest = dest,
-            };
+            var job = NewJob(profiles, dest);
             _busy = true;
             _go.Enabled = false;
             _console.Clear();
             try
             {
+                Log("Calcul de la taille et de la place…");
+                var problem = await Task.Run(() => job.Prepare(Log));
+                if (problem != null)
+                {
+                    Log(problem);
+                    DarkMessageBox.Show(FindForm(), problem, "Rsolve", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                    return;
+                }
                 using (Operations.Begin("Sauvegarde des données"))
                     await job.RunAsync(Log);
+                if (job.Missing.Count > 0)
+                    DarkMessageBox.Show(FindForm(), job.Missing.Count + " fichier(s) n'ont pas pu être copiés. La liste est dans « Fichiers NON copiés.txt », dans le dossier de la sauvegarde.\n\nRegarde-la AVANT d'effacer quoi que ce soit.",
+                        "Rsolve", MessageBoxButtons.OK, MessageBoxIcon.Warning);
             }
             finally
             {
@@ -231,6 +236,19 @@ namespace Rsolve.Modules
                 _go.Enabled = true;
             }
         }
+
+        BackupJob NewJob(List<string> profiles, string dest) => new BackupJob
+        {
+            Root = Root,
+            Profiles = profiles,
+            RelPaths = Folders.Where(x => x.Box.Checked).Select(x => x.RelPath).ToList(),
+            Browsers = _browsers.Checked,
+            Mail = _mail.Checked,
+            Others = _others.Checked,
+            Wifi = _wifi.Checked,
+            Apps = _apps.Checked,
+            Dest = dest,
+        };
 
         async Task RestoreAsync()
         {
@@ -245,8 +263,7 @@ namespace Rsolve.Modules
                 if (subs.Count == 1) from = subs[0];
                 else { DarkMessageBox.Show(FindForm(), "Choisis le dossier d'un utilisateur (celui qui contient Bureau, Documents…).", "Rsolve"); return; }
             }
-            var profile = Path.Combine(Root, "Users", user);
-            if (!Dialogs.Confirm(FindForm(), "Remettre les fichiers de " + from + " dans le compte " + user + " ?\nLes fichiers existants du même nom seront remplacés par ceux de la sauvegarde s'ils sont plus anciens.")) return;
+            if (!Dialogs.Confirm(FindForm(), "Remettre les fichiers de " + from + " dans le compte " + user + " ?\nUn fichier du même nom n'est remplacé que si celui de la sauvegarde est plus récent.")) return;
 
             _busy = true;
             _console.Clear();
@@ -259,8 +276,9 @@ namespace Rsolve.Modules
                     {
                         var src = Path.Combine(from, f.Name);
                         if (!Directory.Exists(src)) continue;
-                        Log("— " + f.Name);
-                        var code = await BackupJob.Robocopy(src, Path.Combine(profile, f.RelPath), Log, "/XO");
+                        var to = f.RelPath == BackupJob.OneDriveRel ? Path.Combine(Root, "Users", user, f.RelPath) : await Task.Run(() => BackupJob.RestoreTarget(Root, user, f.RelPath));
+                        Log("— " + f.Name + " → " + to);
+                        var code = await BackupJob.Robocopy(src, to, Log, "/XO");
                         if (code >= 8) { errors++; Log("  Certains fichiers n'ont pas pu être remis (code " + code + ")."); }
                     }
                 }

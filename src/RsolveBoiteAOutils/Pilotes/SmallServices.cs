@@ -207,7 +207,7 @@ namespace RsolvePilotes.Services
                         return Fail(download, "Cette version n'a pas d'empreinte SHA-256 publiée : mise à jour refusée par sécurité. Télécharge-la à la main depuis GitHub.");
                     if (!info.HashUrl.StartsWith(ExpectedPrefix, StringComparison.OrdinalIgnoreCase))
                         return Fail(download, "Adresse de l'empreinte inattendue, mise à jour refusée.");
-                    var expected = Rsolve.Core.SafetyRules.ParseSha256(wc.DownloadString(info.HashUrl));
+                    var expected = SignatureRules.ParseSha256(wc.DownloadString(info.HashUrl));
                     if (expected == null)
                         return Fail(download, "Empreinte publiée illisible : mise à jour annulée.");
                     if (!string.Equals(expected, Authenticode.Sha256(download), StringComparison.OrdinalIgnoreCase))

@@ -55,7 +55,7 @@ namespace Rsolve.Modules
             _refresh.Enabled = false;
             _report.Enabled = false;
             _status.Text = "Lecture des données SMART…";
-            _list.Controls.Clear();
+            Ui.Empty(_list);
             _detail.Clear();
             try
             {
@@ -70,16 +70,18 @@ namespace Rsolve.Modules
 
             var bad = _disks.Count(d => d.Level == HealthLevel.Bad);
             var caution = _disks.Count(d => d.Level == HealthLevel.Caution);
+            var unknown = _disks.Count(d => d.Level == HealthLevel.Unknown);
             _status.Text = _disks.Count + " disque(s)" +
                            (bad > 0 ? " · " + bad + " en mauvais état" : "") +
                            (caution > 0 ? " · " + caution + " à surveiller" : "") +
-                           (bad == 0 && caution == 0 ? " · tout va bien" : "");
+                           (unknown > 0 ? " · " + unknown + " à la santé inconnue" : "") +
+                           (bad == 0 && caution == 0 && unknown == 0 ? " · tout va bien" : "");
 
             foreach (var d in _disks)
             {
                 var tile = new DiskTile(d) { Width = 268 };
                 tile.Click += (s, e) => Show(d);
-                foreach (Control c in tile.Controls) c.Click += (s, e) => Show(d);
+                foreach (Control c in tile.Controls) { c.Click += (s, e) => Show(d); c.Cursor = Cursors.Hand; }
                 _list.Controls.Add(tile);
             }
             _refresh.Enabled = true;
@@ -99,7 +101,7 @@ namespace Rsolve.Modules
             // En-tête : jauge + identité + chiffres clés
             var header = new Card();
             var top = new TableLayoutPanel { ColumnCount = 2, AutoSize = true, BackColor = Color.Transparent, Margin = new Padding(0) };
-            top.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 160));
+            top.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, Scaling.Px(160)));
             top.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
             var gauge = new HealthGauge { Size = new Size(140, 140), Margin = new Padding(0, 4, 16, 4) };
             gauge.Set(d.Health, d.LevelText, color, d.Level == HealthLevel.Unknown && !d.HasSmart);
@@ -143,6 +145,7 @@ namespace Rsolve.Modules
             var diag = new Card("Diagnostic");
             if (d.Problems.Count == 0 && d.Level != HealthLevel.Unknown)
                 diag.Controls.Add(Ui.Label("Aucun problème détecté.", Theme.Body, Theme.Success));
+            if (d.Trend.Length > 0 && !d.Problems.Any(p => p.Contains(d.Trend))) diag.Controls.Add(Ui.Label("•  " + d.Trend, Theme.Body, Theme.Muted, true));
             foreach (var p in d.Problems)
                 diag.Controls.Add(Ui.Label("•  " + p, Theme.Body, d.Level == HealthLevel.Bad ? Theme.Danger : Theme.Warning, true));
             foreach (var a in d.Advice)

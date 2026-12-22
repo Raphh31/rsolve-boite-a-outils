@@ -35,6 +35,17 @@ jobs:
           if (Test-Path $out) { Get-Content $out -Encoding UTF8 } else { Write-Host "Pas de résultat écrit." }
           if ($p.ExitCode -ne 0) { Write-Error "Auto-test : code $($p.ExitCode) (nombre d'échecs)"; exit 1 }
 
+      # Clonage, partitions et sauvegarde essayés pour de vrai sur des disques virtuels (voir SelfTestDisks.cs)
+      - name: Essais sur disques virtuels
+        timeout-minutes: 25
+        shell: pwsh
+        run: |
+          $exe = Resolve-Path "src/RsolveBoiteAOutils/bin/Release/net48/RsolveBoiteAOutils.exe"
+          $out = Join-Path $env:RUNNER_TEMP "autotest-disques.txt"
+          $p = Start-Process -FilePath $exe -ArgumentList "--autotest-disques", "`"$out`"" -Wait -PassThru
+          if (Test-Path $out) { Get-Content $out -Encoding UTF8 } else { Write-Host "Pas de résultat écrit." }
+          if ($p.ExitCode -ne 0) { Write-Error "Disques virtuels : code $($p.ExitCode) (nombre d'échecs)"; exit 1 }
+
       - name: Préparer les fichiers
         shell: pwsh
         run: |
@@ -53,16 +64,19 @@ jobs:
           name: RsolveBoiteAOutils
           path: dist/
 
+      # Avec l'outil officiel de GitHub, sans module tiers : un module tiers compromis pourrait remplacer l'exe publié,
+      # et l'appli se met à jour toute seule avec les droits administrateur
       - name: Publier la release
-        uses: softprops/action-gh-release@v2
-        with:
-          tag_name: v1.0.${{ github.run_number }}
-          name: Rsolve Boîte à outils 1.0.${{ github.run_number }}
-          body: |
-            Télécharge **RsolveBoiteAOutils.exe** et lance-le (droits admin demandés).
-            Empreinte SHA-256 dans RsolveBoiteAOutils.exe.sha256 (vérifiée automatiquement par la mise à jour intégrée).
-            Si Windows affiche « Windows a protégé votre ordinateur » : Informations complémentaires, puis Exécuter quand même.
-          files: |
-            dist/RsolveBoiteAOutils.exe
-            RsolveBoiteAOutils.exe.sha256
-            RsolveBoiteAOutils.zip
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $v = "1.0.${{ github.run_number }}"
+          @(
+            'Télécharge **RsolveBoiteAOutils.exe** et lance-le (droits admin demandés).',
+            'Empreinte SHA-256 dans RsolveBoiteAOutils.exe.sha256 (vérifiée automatiquement par la mise à jour intégrée).',
+            'Si Windows affiche « Windows a protégé votre ordinateur » : Informations complémentaires, puis Exécuter quand même.'
+          ) | Set-Content notes.md -Encoding utf8
+          gh release create "v$v" --target "${{ github.sha }}" --title "Rsolve Boîte à outils $v" --notes-file notes.md --generate-notes `
+            dist/RsolveBoiteAOutils.exe RsolveBoiteAOutils.exe.sha256 RsolveBoiteAOutils.zip
+          if ($LASTEXITCODE -ne 0) { exit 1 }

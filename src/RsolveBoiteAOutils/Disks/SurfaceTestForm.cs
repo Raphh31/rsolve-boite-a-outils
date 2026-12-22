@@ -1,8 +1,10 @@
 using System;
+using System.Collections.Generic;
 using System.Diagnostics;
 using System.Drawing;
 using System.IO;
 using System.Linq;
+using System.Runtime.InteropServices;
 using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
@@ -21,12 +23,11 @@ namespace Rsolve.Disks
         const int Block = 1024 * 1024;   // 1 Mo par lecture
         const int Cells = 2400;
 
-        // 0 = pas lu, 1 = rapide, 2 = correct, 3 = lent, 4 = très lent, 5 = illisible
+        // État de chaque case : voir SurfaceRules.StateOf
         readonly byte[] _cells = new byte[Cells];
         readonly DiskInfo _disk;
         readonly SurfaceMap _map;
         readonly Label _stats = Ui.Label("", Theme.Body, Theme.Text, true);
-        readonly Label _legend = Ui.Muted("");
         readonly RButton _start = new RButton("Lancer le test complet", true);
         readonly RButton _quick = new RButton("Test rapide (échantillon)");
         readonly RButton _stop = new RButton("Arrêter");
@@ -36,9 +37,8 @@ namespace Rsolve.Disks
         int[] _counts = new int[6];
         double _worstMs;
         readonly Stopwatch _clock = new Stopwatch();
-        bool _quickMode;
-        string _summary = "";
-        bool _logged;
+        bool _quickMode, _again, _closed;
+        bool _running;
 
         public SurfaceTestForm(DiskInfo d)
         {
@@ -48,10 +48,10 @@ namespace Rsolve.Disks
             BackColor = Theme.Bg;
             ForeColor = Theme.Text;
             Font = Theme.Body;
-            AutoScaleMode = AutoScaleMode.Dpi;
+            AutoScaleMode = AutoScaleMode.None;
             StartPosition = FormStartPosition.CenterParent;
-            Size = new Size(980, 700);
-            MinimumSize = new Size(760, 560);
+            Size = Scaling.Window(980, 700);
+            MinimumSize = Scaling.Window(760, 560);
 
             var page = new ScrollPage();
             page.Add(Ui.Label("Test de surface", Theme.H1));
@@ -61,37 +61,37 @@ namespace Rsolve.Disks
             _map = new SurfaceMap(_cells) { Height = 360, Anchor = AnchorStyles.Left | AnchorStyles.Right | AnchorStyles.Top };
             var mapCard = new Card();
             mapCard.Controls.Add(_map);
-            mapCard.Controls.Add(_legend);
+            mapCard.Controls.Add(new Legend());
             page.Add(mapCard);
             var statCard = new Card("Résultat");
             statCard.Controls.Add(_stats);
             page.Add(statCard);
             Controls.Add(page);
 
-            _legend.Text = "■ rapide (< 30 ms)   ■ correct (< 150 ms)   ■ lent (< 500 ms)   ■ très lent (> 500 ms)   ■ illisible";
             _stop.Enabled = false;
             _save.Enabled = false;
             _start.Click += (s, e) => Start(false);
             _quick.Click += (s, e) => Start(true);
             _stop.Click += (s, e) => _cts?.Cancel();
             _save.Click += (s, e) => Save();
-            FormClosing += (s, e) => _cts?.Cancel();
+            FormClosing += (s, e) =>
+            {
+                if (_running && !Dialogs.Confirm(this, "Le test est en cours. L'arrêter et fermer ?")) { e.Cancel = true; return; }
+                _closed = true;
+                _cts?.Cancel();
+            };
             UpdateStats();
         }
 
         void Start(bool quick)
-        {
-            _logged = false;
-            StartCore(quick);
-        }
-
-        void StartCore(bool quick)
         {
             _quickMode = quick;
             Array.Clear(_cells, 0, _cells.Length);
             _counts = new int[6];
             _read = _done = 0;
             _worstMs = 0;
+            _again = false;
+            _running = true;
             _start.Enabled = _quick.Enabled = _save.Enabled = false;
             _stop.Enabled = true;
             _cts = new CancellationTokenSource();
@@ -101,19 +101,32 @@ namespace Rsolve.Disks
             timer.Start();
             _clock.Restart();
 
+            // Déclaré comme opération : le PC ne se met pas en veille au milieu d'un test de plusieurs heures
+            var operation = Operations.Begin("Test de surface : " + _disk.Title);
             Task.Run(() => Run(token)).ContinueWith(t =>
             {
-                BeginInvoke(new Action(() =>
-                {
-                    timer.Stop();
-                    _clock.Stop();
-                    if (t.Exception != null) _summary = "Test interrompu : " + t.Exception.GetBaseException().Message;
-                    _map.Invalidate();
-                    UpdateStats(final: true);
-                    _start.Enabled = _quick.Enabled = _save.Enabled = true;
-                    _stop.Enabled = false;
-                }));
-            });
+                operation.Dispose();
+                timer.Dispose();
+                _clock.Stop();
+                _running = false;
+                var error = t.Exception?.GetBaseException().Message;
+                var summary = Conclude(error);
+                if (_closed || IsDisposed) return;
+                _map.Invalidate();
+                UpdateStats(summary);
+                _start.Enabled = _quick.Enabled = _save.Enabled = true;
+                _stop.Enabled = false;
+            }, TaskScheduler.FromCurrentSynchronizationContext());
+        }
+
+        /// <summary>Conclusion du test, notée au rapport (même si la fenêtre a été fermée avant la fin).</summary>
+        string Conclude(string error)
+        {
+            var (level, text) = SurfaceRules.Verdict(_counts, _done, _total, _quickMode);
+            if (error != null) text = "Test interrompu : " + error + (_done > 0 ? "\n" + text : "");
+            if (_done > 0)
+                InterventionLog.Add("Test de surface", level, _disk.Title + " (" + (_quickMode ? "test rapide" : "test complet") + ") : " + text.Replace("\n", " "));
+            return text;
         }
 
         void Run(CancellationToken token)
@@ -125,37 +138,60 @@ namespace Rsolve.Disks
             long step = _quickMode ? Math.Max(1, blocks / 4000) : 1;
             _total = (blocks + step - 1) / step;
 
+            // Blocs lents : relus à la fin. Un disque en bon état peut avoir répondu lentement parce que Windows s'en servait à ce moment-là.
+            var slow = new List<(long block, byte state)>();
+            var solid = new byte[Cells];   // état de chaque case sans compter les blocs à relire
+            int CellOf(long b) => (int)Math.Min(Cells - 1, b * Cells / blocks);
+
             var buffer = Native.AllocAligned(Block);
             try
             {
                 using (var h = Native.OpenRaw(_disk.Number, false))
                 {
                     var sw = new Stopwatch();
-                    for (long b = 0; b < blocks; b += step)
+                    bool Read(long b, out double ms)
                     {
-                        if (token.IsCancellationRequested) break;
-                        byte state;
                         sw.Restart();
                         bool ok = Native.SetFilePointerEx(h, b * Block, out _, 0) && Native.ReadFile(h, buffer, Block, out var got, IntPtr.Zero) && got == Block;
-                        if (!ok)
-                        {
-                            // Deuxième essai, pour ne pas classer illisible un simple hoquet
-                            ok = Native.SetFilePointerEx(h, b * Block, out _, 0) && Native.ReadFile(h, buffer, Block, out got, IntPtr.Zero) && got == Block;
-                        }
-                        var ms = sw.Elapsed.TotalMilliseconds;
-                        if (!ok) state = 5;
-                        else if (ms < 30) state = 1;
-                        else if (ms < 150) state = 2;
-                        else if (ms < 500) state = 3;
-                        else state = 4;
+                        var error = ok ? 0 : Marshal.GetLastWin32Error();
+                        ms = sw.Elapsed.TotalMilliseconds;
+                        if (SurfaceRules.IsGone(error)) throw new IOException("le disque ne répond plus (débranché ?)");
+                        return ok;
+                    }
+
+                    for (long b = 0; b < blocks; b += step)
+                    {
+                        if (token.IsCancellationRequested) return;
+                        var ok = Read(b, out var ms);
+                        // Deuxième essai, pour ne pas classer illisible un simple hoquet
+                        if (!ok) { ok = Read(b, out var ms2); ms += ms2; }
+                        var state = SurfaceRules.StateOf(ok, ms);
                         if (ok && ms > _worstMs) _worstMs = ms;
 
                         _counts[state]++;
                         _done++;
                         if (ok) _read += Block;
-                        int cell = (int)(b * Cells / blocks);
-                        if (cell >= Cells) cell = Cells - 1;
+                        var cell = CellOf(b);
+                        if ((state == 3 || state == 4) && slow.Count < 3000) slow.Add((b, state));
+                        else if (state > solid[cell]) solid[cell] = state;
                         if (state > _cells[cell]) _cells[cell] = state;
+                    }
+
+                    _again = slow.Count > 0;
+                    foreach (var group in slow.GroupBy(x => CellOf(x.block)))
+                    {
+                        var worst = solid[group.Key];
+                        foreach (var (b, first) in group)
+                        {
+                            if (token.IsCancellationRequested) return;
+                            var second = SurfaceRules.StateOf(Read(b, out var ms), ms);
+                            // Lent une seule fois : ce n'est pas le disque. Illisible maintenant : c'est le pire des deux qui compte.
+                            var state = second == 5 ? second : Math.Min(first, second);
+                            _counts[first]--;
+                            _counts[state]++;
+                            if (state > worst) worst = state;
+                        }
+                        _cells[group.Key] = worst;
                     }
                 }
             }
@@ -165,7 +201,7 @@ namespace Rsolve.Disks
             }
         }
 
-        void UpdateStats(bool final = false)
+        void UpdateStats(string summary = null)
         {
             var secs = Math.Max(0.001, _clock.Elapsed.TotalSeconds);
             var speed = _read / secs / 1_000_000;
@@ -173,26 +209,14 @@ namespace Rsolve.Disks
             var eta = _done > 0 && _total > _done ? TimeSpan.FromSeconds(secs / _done * (_total - _done)) : TimeSpan.Zero;
             var sb = new StringBuilder();
             sb.AppendLine((_quickMode ? "Test rapide" : "Test complet") + " : " + pct.ToString("0.0") + " %"
-                          + (eta > TimeSpan.Zero && !final ? "  ·  reste environ " + (eta.TotalHours >= 1 ? ((int)eta.TotalHours) + " h " : "") + eta.Minutes + " min" : ""));
+                          + (_again && summary == null ? "  ·  relecture des zones lentes" : eta > TimeSpan.Zero && summary == null ? "  ·  reste environ " + (eta.TotalHours >= 1 ? ((int)eta.TotalHours) + " h " : "") + eta.Minutes + " min" : ""));
             sb.AppendLine("Débit moyen : " + speed.ToString("0") + " Mo/s  ·  pire temps de réponse : " + _worstMs.ToString("0") + " ms");
             sb.AppendLine("Rapides : " + Fmt.Num(_counts[1]) + "  ·  corrects : " + Fmt.Num(_counts[2]) + "  ·  lents : " + Fmt.Num(_counts[3])
                           + "  ·  très lents : " + Fmt.Num(_counts[4]) + "  ·  illisibles : " + Fmt.Num(_counts[5]));
-            if (final)
+            if (summary != null)
             {
-                if (_counts[5] > 0)
-                    _summary = "Des zones illisibles ont été trouvées : le disque est abîmé. Sauvegarde les données en priorité et prévois son remplacement.";
-                else if (_counts[4] > 10 || _counts[3] > 200)
-                    _summary = "Pas de zone illisible, mais beaucoup de zones lentes : le disque fatigue. Surveille-le et garde une sauvegarde à jour.";
-                else if (_done > 0)
-                    _summary = "Surface en bon état : aucune zone illisible.";
                 sb.AppendLine();
-                sb.Append(_summary);
-                if (_done > 0 && !_logged)
-                {
-                    _logged = true;
-                    InterventionLog.Add("Test de surface", _counts[5] > 0 ? HealthLevel.Bad : (_counts[4] > 10 || _counts[3] > 200) ? HealthLevel.Caution : HealthLevel.Good,
-                        _disk.Title + " (" + (_quickMode ? "test rapide" : "test complet") + ", " + pct.ToString("0") + " % lu) : " + _summary);
-                }
+                sb.Append(summary);
             }
             _stats.Text = sb.ToString();
         }
@@ -212,11 +236,31 @@ namespace Rsolve.Disks
             catch (Exception ex) { DarkMessageBox.Show(this, "Enregistrement impossible : " + ex.Message, "Rsolve"); }
         }
 
+        /// <summary>Légende de la grille, avec les vraies couleurs.</summary>
+        class Legend : FlowLayoutPanel
+        {
+            public Legend()
+            {
+                AutoSize = true;
+                WrapContents = true;
+                BackColor = Color.Transparent;
+                Margin = new Padding(0, 6, 0, 0);
+                var texts = new[] { "rapide (moins de 30 ms)", "correct (moins de 150 ms)", "lent (moins de 500 ms)", "très lent", "illisible" };
+                for (int i = 0; i < texts.Length; i++)
+                {
+                    Controls.Add(new Panel { Size = new Size(11, 11), BackColor = SurfaceMap.Colors[i + 1], Margin = new Padding(0, 5, 6, 0) });
+                    var l = Ui.Muted(texts[i]);
+                    l.Margin = new Padding(0, 2, 16, 0);
+                    Controls.Add(l);
+                }
+            }
+        }
+
         /// <summary>Grille de petites cases : chaque case représente une portion du disque.</summary>
         class SurfaceMap : Control
         {
             readonly byte[] _cells;
-            static readonly Color[] Colors =
+            internal static readonly Color[] Colors =
             {
                 Theme.Surface2,
                 Theme.Accent,

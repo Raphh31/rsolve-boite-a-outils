@@ -95,6 +95,61 @@ namespace Rsolve.Disks
         static extern bool DeviceIoControl(SafeFileHandle device, uint code, IntPtr inBuffer, int inSize,
             IntPtr outBuffer, int outSize, out int returned, IntPtr overlapped);
 
+        public const uint FSCTL_GET_VOLUME_BITMAP = 0x0009006F;
+        public const uint IOCTL_DISK_GET_LENGTH_INFO = 0x0007405C;
+
+        /// <summary>Carte des clusters occupés d'un volume NTFS ouvert (un bit par cluster). Null si le système de fichiers refuse.</summary>
+        public static (byte[] bitmap, long clusters)? VolumeBitmap(SafeFileHandle volume)
+        {
+            const int Out = 8 * 1024 * 1024 + 16;
+            var output = Marshal.AllocHGlobal(Out);
+            var input = Marshal.AllocHGlobal(8);
+            try
+            {
+                byte[] all = null;
+                long clusters = 0, at = 0;
+                while (true)
+                {
+                    Marshal.WriteInt64(input, at);
+                    var ok = DeviceIoControl(volume, FSCTL_GET_VOLUME_BITMAP, input, 8, output, Out, out var got, IntPtr.Zero);
+                    if (!ok && Marshal.GetLastWin32Error() != 234) return null;   // 234 : il y a une suite
+                    long start = Marshal.ReadInt64(output, 0), rest = Marshal.ReadInt64(output, 8);
+                    if (all == null) { clusters = start + rest; all = new byte[(clusters + 7) / 8]; }
+                    var bytes = (int)Math.Min(got - 16, all.Length - start / 8);
+                    Marshal.Copy(IntPtr.Add(output, 16), all, (int)(start / 8), bytes);
+                    if (ok) return (all, clusters);
+                    at = start + (long)bytes * 8;
+                    if (bytes <= 0) return null;
+                }
+            }
+            finally { Marshal.FreeHGlobal(output); Marshal.FreeHGlobal(input); }
+        }
+
+        /// <summary>Taille exacte du disque en octets, null si le pilote ne répond pas.</summary>
+        public static long? DiskLength(int number)
+        {
+            try
+            {
+                using (var h = OpenDisk(number, false))
+                {
+                    var r = Ioctl(h, IOCTL_DISK_GET_LENGTH_INFO, null, 8);
+                    return r == null ? (long?)null : BitConverter.ToInt64(r, 0);
+                }
+            }
+            catch { return null; }
+        }
+
+        /// <summary>Ouvre un volume par son chemin (« \\?\Volume{…}\ » ou « C:\ »). Null si impossible.</summary>
+        public static SafeFileHandle TryOpenVolume(string path)
+        {
+            path = path.TrimEnd('\\');
+            if (path.Length == 2 && path[1] == ':') path = @"\\.\" + path;
+            var h = CreateFile(path, GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, IntPtr.Zero, OPEN_EXISTING, 0, IntPtr.Zero);
+            if (!h.IsInvalid) return h;
+            h.Dispose();
+            return null;
+        }
+
         public const uint FSCTL_LOCK_VOLUME = 0x00090018;
         public const uint FSCTL_DISMOUNT_VOLUME = 0x00090020;
         public const uint IOCTL_DISK_UPDATE_PROPERTIES = 0x00070140;

@@ -42,10 +42,12 @@ namespace Rsolve.Disks
             if (d.IsNvme && d.Nvme != null) EvaluateNvme(d, ref score, ref cap);
             else EvaluateAta(d, ref score, ref cap);
 
-            // Usure SSD : la durée de vie restante plafonne le score
+            // Usure SSD : normale, prévue par le fabricant. Elle se voit dans le pourcentage mais n'est un problème qu'à la fin
+            // (un SSD à 84 % de vie restante va très bien : pas question d'inquiéter le client).
+            double wear = 100;
             if (d.IsSsd && d.LifeLeft.HasValue)
             {
-                cap = Math.Min(cap, d.LifeLeft.Value);
+                wear = d.LifeLeft.Value;
                 if (d.LifeLeft <= 10) d.Problems.Add("SSD presque usé : " + d.LifeLeft + " % de durée de vie restante.");
                 else if (d.LifeLeft <= 30) d.Problems.Add("SSD bien entamé : " + d.LifeLeft + " % de durée de vie restante.");
             }
@@ -60,9 +62,11 @@ namespace Rsolve.Disks
 
             if (d.WindowsHealth == "Défaillant") { cap = Math.Min(cap, 10); d.Problems.Add("Windows signale aussi ce disque comme défaillant."); }
 
-            d.Health = (int)Math.Round(Math.Max(0, Math.Min(score, cap)));
-            d.Level = d.Health >= 85 ? HealthLevel.Good : d.Health >= 50 ? HealthLevel.Caution : HealthLevel.Bad;
-            if (d.Problems.Count > 0 && d.Level == HealthLevel.Good && d.Health < 95) d.Level = HealthLevel.Caution;
+            var faults = Math.Max(0, Math.Min(score, cap));
+            d.Health = (int)Math.Round(Math.Max(0, Math.Min(faults, wear)));
+            d.Level = faults >= 95 ? HealthLevel.Good : faults >= 50 ? HealthLevel.Caution : HealthLevel.Bad;
+            if (wear <= 10) d.Level = HealthLevel.Bad;
+            else if (wear <= 30 && d.Level == HealthLevel.Good) d.Level = HealthLevel.Caution;
 
             // Conseils
             switch (d.Level)
@@ -71,7 +75,8 @@ namespace Rsolve.Disks
                     d.Advice.Add("Rien à signaler. Garde quand même une sauvegarde de tes données importantes.");
                     break;
                 case HealthLevel.Caution:
-                    d.Advice.Add("Fais une sauvegarde des données dès maintenant et surveille ce disque régulièrement.");
+                    d.Advice.Add(faults >= 95 ? "Le SSD fonctionne bien mais approche de sa fin de vie prévue : garde une sauvegarde à jour et prévois son remplacement."
+                        : "Fais une sauvegarde des données dès maintenant et surveille ce disque régulièrement.");
                     if (d.IsHdd) d.Advice.Add("Si les secteurs réalloués ou en attente augmentent, prévois son remplacement.");
                     break;
                 case HealthLevel.Bad:

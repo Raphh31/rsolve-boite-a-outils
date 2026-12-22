@@ -6,6 +6,7 @@ using System.Text;
 using System.Threading.Tasks;
 using System.Windows.Forms;
 using Rsolve.Core;
+using Rsolve.Disks;
 using Rsolve.UI;
 
 namespace Rsolve.Modules
@@ -14,8 +15,10 @@ namespace Rsolve.Modules
     public class RepairModule : ModuleView
     {
         readonly ScrollPage _page = new ScrollPage();
-        readonly TextBox _console = Ui.Console();
+        readonly LogBox _console = Ui.Console();
         readonly Label _state = Ui.Label("Prêt", Theme.Bold, Theme.Muted);
+        readonly RButton _stop = new RButton("Arrêter");
+        System.Threading.CancellationTokenSource _cts;
         bool _busy;
 
         public override string Title => "Réparations";
@@ -31,6 +34,12 @@ namespace Rsolve.Modules
                 _page.Add(Action("Réparer le démarrage de Windows",
                     "Recrée les fichiers de démarrage (bcdboot) pour le Windows trouvé sur le PC. À utiliser quand le PC affiche une erreur de démarrage.",
                     "Réparer le démarrage", RepairBootAsync));
+                _page.Add(Action("Annuler une mise à jour qui bloque le démarrage",
+                    "Le PC tourne en rond ou affiche une erreur juste après une mise à jour : annule ce que Windows était en train d'installer, puis réessaie de démarrer.",
+                    "Annuler les mises à jour en attente", RevertPendingAsync));
+                _page.Add(Action("Réparer le système de fichiers du disque",
+                    "chkdsk sur la partition de Windows, hors ligne. À éviter si le disque est en train de mourir (module Disques) : sauvegarde d'abord.",
+                    "Lancer chkdsk", OfflineChkdskAsync));
                 _page.Add(Action("Vérifier les fichiers système hors ligne",
                     "Contrôle les fichiers de Windows installé sur le disque depuis WinPE et remplace ceux qui sont abîmés.",
                     "Lancer la vérification", OfflineSfcAsync));
@@ -40,12 +49,17 @@ namespace Rsolve.Modules
                 _page.Add(Action("Créer un point de restauration",
                     "À faire avant toute intervention (pilotes, nettoyage, désinstallations) : permet de revenir en arrière depuis « Restauration du système ». Active la protection du système si elle est coupée.",
                     "Créer le point", RestorePointAsync));
-                _page.Add(Action("Vérifier les fichiers système (SFC)",
-                    "Contrôle tous les fichiers de Windows et remplace ceux qui sont corrompus. 10 à 20 minutes.",
-                    "Lancer SFC", () => Run(Runner.Sys("sfc.exe"), "/scannow", Encoding.Unicode)));
-                _page.Add(Action("Réparer l'image Windows (DISM)",
-                    "Répare la copie de référence de Windows à partir de Windows Update. À lancer avant SFC si SFC n'arrive pas à tout corriger. Demande internet.",
-                    "Lancer DISM", () => Run(Runner.Sys("dism.exe"), "/Online /Cleanup-Image /RestoreHealth")));
+                var files = new Card("Réparer les fichiers de Windows",
+                    "Fichiers système abîmés (plantages, menus qui ne s'ouvrent plus, mises à jour qui échouent) : DISM répare d'abord la copie de référence de Windows avec Windows Update, "
+                    + "puis SFC remplace les fichiers corrompus. C'est l'ordre conseillé par Microsoft. 15 à 30 minutes, internet nécessaire pour DISM.");
+                var both = new RButton("DISM puis SFC", true);
+                var sfc = new RButton("SFC seulement");
+                var dism = new RButton("DISM seulement");
+                both.Click += async (s, e) => await Guarded("Réparation des fichiers de Windows", async () => { await DismAsync(); if (!_cts.IsCancellationRequested) await SfcAsync(); });
+                sfc.Click += async (s, e) => await Guarded("Vérification des fichiers système (SFC)", SfcAsync);
+                dism.Click += async (s, e) => await Guarded("Réparation de l'image Windows (DISM)", DismAsync);
+                files.Controls.Add(Ui.Row(both, sfc, dism));
+                _page.Add(files);
                 _page.Add(Action("Réinitialiser Windows Update",
                     "Arrête les services de mise à jour, vide leur cache et les relance. Utile quand les mises à jour restent bloquées ou échouent en boucle.",
                     "Réinitialiser", ResetWindowsUpdateAsync, confirm: "Réinitialiser Windows Update ? Les mises à jour en cours de téléchargement seront à recommencer."));
@@ -54,16 +68,19 @@ namespace Rsolve.Modules
                     "Réinitialiser", ResetNetworkAsync, confirm: "Réinitialiser le réseau ? Un redémarrage sera nécessaire et les réglages réseau personnalisés (IP fixe, proxy) peuvent être perdus."));
                 _page.Add(DriversModule.DeviceShortcuts());
                 _page.Add(DefenderCard());
-                _page.Add(Action("Débloquer l'impression",
+                _page.Add(Action("Imprimante bloquée",
                     "Vide la file d'attente et relance le service d'impression (spouleur). À essayer quand un document reste bloqué et que plus rien ne sort de l'imprimante.",
                     "Débloquer", ResetSpoolerAsync, confirm: "Débloquer l'impression ? Les documents en attente d'impression seront annulés."));
+                _page.Add(SmallFixesCard());
                 _page.Add(Action("Vérifier le disque système",
                     "Analyse le système de fichiers du disque " + SysDrive + " en ligne, sans redémarrer. Les petites erreurs sont corrigées au passage ; s'il faut aller plus loin, chkdsk le signale.",
-                    "Analyser " + SysDrive, () => Run(Runner.Sys("chkdsk.exe"), SysDrive + " /scan")));
+                    "Analyser " + SysDrive, ChkdskScanAsync));
             }
 
             var log = new Card("Journal");
-            log.Controls.Add(_state);
+            _stop.Enabled = false;
+            _stop.Click += (s, e) => { _stop.Enabled = false; Write("Arrêt demandé…"); _cts?.Cancel(); };
+            log.Controls.Add(Ui.Row(_state, _stop));
             log.Controls.Add(_console);
             _page.Add(log);
         }
@@ -83,7 +100,9 @@ namespace Rsolve.Modules
             if (_busy) { DarkMessageBox.Show(FindForm(), "Une réparation est déjà en cours.", "Rsolve"); return; }
             if (confirm != null && DarkMessageBox.Show(FindForm(), confirm, "Rsolve", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
             _busy = true;
+            _cts = new System.Threading.CancellationTokenSource();
             _console.Clear();
+            _console.Line(DateTime.Now.ToString("HH:mm") + "  " + title);
             _state.Text = title + " en cours…";
             _state.ForeColor = Theme.Accent;
             try
@@ -100,7 +119,142 @@ namespace Rsolve.Modules
             finally
             {
                 _busy = false;
+                _stop.Enabled = false;
             }
+        }
+
+        /// <summary>Lance un outil long qu'on peut arrêter sans danger (bouton « Arrêter »).</summary>
+        async Task<int> Long(string file, string args, Action<string> onLine = null, Encoding enc = null)
+        {
+            Write("> " + Path.GetFileName(file) + " " + args);
+            Safe(() => _stop.Enabled = true);
+            var code = await Runner.RunAsync(file, args, l => { Write(l); onLine?.Invoke(l); }, enc, _cts.Token);
+            Safe(() => _stop.Enabled = false);
+            return code;
+        }
+
+        // ---------- Fichiers de Windows ----------
+
+        async Task DismAsync()
+        {
+            var code = await Long(Runner.Sys("dism.exe"), "/Online /Cleanup-Image /RestoreHealth");
+            if (code == Runner.Cancelled) Done(1, "", "Arrêté");
+            else if (code == 0 || code == 3010) Done(0, code == 0 ? "Image de Windows en bon état" : "Image de Windows réparée, redémarrage nécessaire");
+            else if (code == unchecked((int)0x800f081f) || code == unchecked((int)0x800f0906))
+                Done(code, "", "DISM n'a pas pu télécharger les fichiers de remplacement : vérifie internet et Windows Update");
+            else Done(code, "", "DISM n'a pas pu réparer l'image de Windows");
+        }
+
+        async Task SfcAsync()
+        {
+            var all = new StringBuilder();
+            // sfc écrit en UTF-16 quand sa sortie est lue par un programme
+            var code = await Long(Runner.Sys("sfc.exe"), "/scannow", l => { lock (all) all.AppendLine(l); }, Encoding.Unicode);
+            if (code == Runner.Cancelled) { Done(1, "", "Arrêté"); return; }
+            switch (LogRules.ReadSfc(all.ToString()))
+            {
+                case LogRules.SfcResult.Clean: Done(0, "Aucun fichier système abîmé"); break;
+                case LogRules.SfcResult.Repaired: Done(0, "Fichiers système abîmés trouvés et réparés : redémarre le PC"); break;
+                case LogRules.SfcResult.NotAllRepaired: Done(1, "", "Certains fichiers n'ont pas pu être réparés : lance « DISM puis SFC », redémarre et recommence"); break;
+                case LogRules.SfcResult.CouldNotRun: Done(1, "", "SFC n'a pas pu travailler : redémarre le PC (mises à jour en attente) et recommence"); break;
+                default: Done(code, "Vérification terminée", "Vérification terminée avec des erreurs"); break;
+            }
+        }
+
+        async Task ChkdskScanAsync()
+        {
+            var code = await Long(Runner.Sys("chkdsk.exe"), SysDrive + " /scan");
+            if (code == Runner.Cancelled) Done(1, "", "Arrêté");
+            else if (code == 0) Done(0, "Aucune erreur sur le système de fichiers");
+            else if (code == 1) Done(0, "Erreurs trouvées et corrigées");
+            else if (code == 11 || code == 2) Done(0, "Analyse terminée");
+            else Done(code, "", "Des erreurs demandent une réparation au démarrage : « chkdsk " + SysDrive + " /spotfix » puis redémarrer");
+        }
+
+        // ---------- Petits soucis de Windows ----------
+
+        Card SmallFixesCard()
+        {
+            var c = new Card("Petits soucis de Windows", "Des classiques qui se règlent en quelques secondes, sans risque.");
+            void Fix(FlowLayoutPanel row, string label, string tip, Func<Task> action)
+            {
+                var b = new RButton(label);
+                _tips.SetToolTip(b, tip);
+                b.Click += async (s, e) => await Guarded(label, action);
+                row.Controls.Add(b);
+            }
+            var r = Ui.Row();
+            Fix(r, "Remettre à l'heure", "Mauvaise heure ou date : sites web refusés, mails qui n'arrivent plus. Relance le service de temps et resynchronise.", FixTimeAsync);
+            Fix(r, "Relancer l'Explorateur", "Barre des tâches, menu Démarrer ou bureau figés, icônes blanches. Les fenêtres de dossiers ouvertes se ferment.", FixExplorerAsync);
+            Fix(r, "Recherche Windows muette", "La recherche ne trouve plus rien : relance le service et reconstruit l'index (se termine en arrière-plan).", FixSearchAsync);
+            Fix(r, "Microsoft Store bloqué", "Le Store ne s'ouvre plus ou les téléchargements restent en attente : vide son cache.", FixStoreAsync);
+            c.Controls.Add(r);
+            return c;
+        }
+
+        readonly ToolTip _tips = Ui.Tips();
+
+        async Task FixTimeAsync()
+        {
+            var sc = Runner.Sys("sc.exe"); var w32 = Runner.Sys("w32tm.exe");
+            await Runner.RunAsync(sc, "config w32time start= demand", Write);
+            await Runner.RunAsync(Runner.Sys("net.exe"), "start w32time", Write);
+            var code = await Runner.RunAsync(w32, "/resync /force", Write);
+            if (code != 0)
+            {
+                Write("Serveur de temps de Windows remis par défaut (time.windows.com).");
+                await Runner.RunAsync(w32, "/config /manualpeerlist:time.windows.com,0x9 /syncfromflags:manual /update", Write);
+                await Task.Delay(1500);
+                code = await Runner.RunAsync(w32, "/resync /force", Write);
+            }
+            Done(code, "À l'heure : " + DateTime.Now.ToString("dddd d MMMM yyyy, HH:mm:ss"), "Synchronisation impossible : vérifie internet. Si l'heure se perd à chaque arrêt, la pile de la carte mère (CR2032) est à changer");
+        }
+
+        async Task FixExplorerAsync()
+        {
+            Write("Fermeture de l'Explorateur");
+            // /F : code de sortie anormal, donc Windows relance tout seul le bureau dans la session de l'utilisateur
+            await Runner.RunAsync(Runner.Sys("taskkill.exe"), "/F /IM explorer.exe", Write);
+            try
+            {
+                var cache = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Microsoft", "Windows", "Explorer");
+                foreach (var f in Directory.GetFiles(cache, "iconcache*.db")) try { File.Delete(f); } catch { }
+            }
+            catch { }
+            for (int i = 0; i < 12 && !ExplorerRunning(); i++) await Task.Delay(500);
+            if (!ExplorerRunning()) Runner.Tool(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "explorer.exe"));
+            for (int i = 0; i < 10 && !ExplorerRunning(); i++) await Task.Delay(500);
+            Done(ExplorerRunning() ? 0 : 1, "Explorateur relancé", "L'Explorateur ne redémarre pas : ferme et rouvre la session");
+        }
+
+        static bool ExplorerRunning()
+        {
+            var p = System.Diagnostics.Process.GetProcessesByName("explorer");
+            foreach (var x in p) x.Dispose();
+            return p.Length > 0;
+        }
+
+        async Task FixSearchAsync()
+        {
+            var net = Runner.Sys("net.exe");
+            await Runner.RunAsync(net, "stop WSearch /y", Write);
+            try
+            {
+                // Demande officielle de reconstruction de l'index au prochain démarrage du service
+                using (var k = Microsoft.Win32.Registry.LocalMachine.OpenSubKey(@"SOFTWARE\Microsoft\Windows Search", true))
+                    k?.SetValue("SetupCompletedSuccessfully", 0, Microsoft.Win32.RegistryValueKind.DWord);
+                Write("Reconstruction de l'index demandée.");
+            }
+            catch (Exception ex) { Write("Index non réinitialisé : " + ex.Message); }
+            await Runner.RunAsync(Runner.Sys("sc.exe"), "config WSearch start= delayed-auto", Write);
+            var code = await Runner.RunAsync(net, "start WSearch", Write);
+            Done(code == 2 ? 0 : code, "Recherche relancée : l'index se refait en arrière-plan (une à deux heures)", "Le service de recherche ne démarre pas");
+        }
+
+        async Task FixStoreAsync()
+        {
+            var code = await Runner.RunAsync(Runner.Sys("wsreset.exe"), "", Write);
+            Done(code, "Cache du Store vidé (le Store s'ouvre tout seul)", "Le cache du Store n'a pas pu être vidé");
         }
 
         // ---------- Antivirus (Microsoft Defender) ----------
@@ -167,7 +321,8 @@ namespace Rsolve.Modules
             Write("> Mise à jour des signatures");
             await Runner.RunAsync(exe, "-SignatureUpdate", Write);
             Write("> Analyse " + (scanType == 1 ? "rapide" : "complète") + " : le PC reste utilisable pendant ce temps.");
-            var code = await Runner.RunAsync(exe, "-Scan -ScanType " + scanType, Write);
+            var code = await Long(exe, "-Scan -ScanType " + scanType);
+            if (code == Runner.Cancelled) { await Runner.RunAsync(exe, "-Scan -Cancel", Write); Done(1, "", "Arrêtée avant la fin"); return; }
             // MpCmdRun : 0 = rien trouvé, 2 = menace(s) trouvée(s)
             if (code == 2)
             {
@@ -253,13 +408,7 @@ namespace Rsolve.Modules
             Done(r.Ok ? 0 : 1, "Point de restauration créé", r.Message);
         }
 
-        void Write(string line)
-        {
-            Safe(() =>
-            {
-                _console.AppendText(line + Environment.NewLine);
-            });
-        }
+        void Write(string line) => _console.Line(line);
 
         bool _lastOk;
 
@@ -268,44 +417,62 @@ namespace Rsolve.Modules
             _lastOk = code == 0;
             Safe(() =>
             {
-                _state.Text = (code == 0 ? ok : fail + " (code " + code + ")");
+                _state.Text = code == 0 ? ok : fail + (code == 1 || code == -1 ? "" : " (code " + Code(code) + ")");
                 _state.ForeColor = code == 0 ? Theme.Success : Theme.Warning;
             });
         }
 
-        async Task Run(string file, string args, Encoding enc = null)
-        {
-            Write("> " + Path.GetFileName(file) + " " + args);
-            var code = await Runner.RunAsync(file, args, Write, enc);
-            Done(code);
-        }
+        /// <summary>Les erreurs de Windows se cherchent en hexadécimal (0x800f081f), les petits codes en décimal.</summary>
+        static string Code(int c) => c < 0 ? "0x" + c.ToString("X8") : c.ToString();
 
         async Task ResetWindowsUpdateAsync()
         {
             var services = new[] { "wuauserv", "bits", "cryptsvc", "msiserver" };
-            foreach (var s in services) { Write("Arrêt de " + s); await Runner.RunAsync(Runner.Sys("net.exe"), "stop " + s + " /y", Write); }
+            var net = Runner.Sys("net.exe");
+            foreach (var s in services) await Runner.RunAsync(net, "stop " + s + " /y", Write);
             var stamp = DateTime.Now.ToString("yyyyMMdd-HHmmss");
             var win = Environment.GetFolderPath(Environment.SpecialFolder.Windows);
+            var problems = new List<string>();
             foreach (var dir in new[] { Path.Combine(win, "SoftwareDistribution"), Path.Combine(win, "System32", "catroot2") })
             {
-                try
+                if (!Directory.Exists(dir)) continue;
+                string error = null;
+                // Un service met parfois quelques secondes à lâcher ses fichiers, ou se relance entre-temps
+                for (int i = 0; i < 4; i++)
                 {
-                    if (Directory.Exists(dir)) { Directory.Move(dir, dir + ".old-" + stamp); Write("Renommé : " + dir); }
+                    try { Directory.Move(dir, dir + ".old-" + stamp); error = null; break; }
+                    catch (Exception ex) { error = ex.Message; }
+                    await Runner.RunAsync(net, "stop " + (dir.EndsWith("catroot2") ? "cryptsvc" : "wuauserv") + " /y", null);
+                    await Task.Delay(2500);
                 }
-                catch (Exception ex) { Write("Impossible de renommer " + dir + " : " + ex.Message); }
+                if (error == null) Write("Vidé : " + dir + " (l'ancien est gardé à côté, le module Nettoyage le supprime)");
+                else { Write("Impossible de vider " + dir + " : " + error); problems.Add(Path.GetFileName(dir)); }
             }
-            foreach (var s in Enumerable.Reverse(services)) { Write("Démarrage de " + s); await Runner.RunAsync(Runner.Sys("net.exe"), "start " + s, Write); }
-            Done(0, "Windows Update réinitialisé. Relance une recherche de mises à jour.");
+            foreach (var s in Enumerable.Reverse(services)) await Runner.RunAsync(net, "start " + s, Write);
+            var wu = await Runner.RunAsync(Runner.Sys("sc.exe"), "query wuauserv", null);
+            if (wu != 0) problems.Add("service Windows Update absent");
+            Done(problems.Count == 0 ? 0 : 1, "Windows Update réinitialisé : relance une recherche de mises à jour",
+                "Réinitialisation incomplète (" + string.Join(", ", problems) + ") : redémarre le PC et recommence");
         }
 
         async Task ResetNetworkAsync()
         {
+            // Une IP fixe ou un DNS d'entreprise doit pouvoir être remis : on garde une trace avant d'effacer
+            try
+            {
+                var file = Path.Combine(Env.DataDir("Rapports"), "Reseau_avant_" + Env.SafeFileName(Environment.MachineName) + "_" + DateTime.Now.ToString("yyyy-MM-dd_HH-mm") + ".txt");
+                var text = await Task.Run(() => Runner.Capture(Runner.Sys("ipconfig.exe"), "/all") + "\r\n" + Runner.Capture(Runner.Sys("netsh.exe"), "interface dump"));
+                File.WriteAllText(file, text, new UTF8Encoding(true));
+                Write("Réglages actuels gardés dans " + file);
+            }
+            catch (Exception ex) { Write("Réglages actuels non enregistrés : " + ex.Message); }
             var netsh = Runner.Sys("netsh.exe");
-            await Runner.RunAsync(netsh, "winsock reset", Write);
+            var winsock = await Runner.RunAsync(netsh, "winsock reset", Write);
+            // « int ip reset » renvoie souvent 1 à cause d'une clé protégée par Windows : sans gravité
             await Runner.RunAsync(netsh, "int ip reset", Write);
             await Runner.RunAsync(netsh, "int ipv6 reset", Write);
             await Runner.RunAsync(Runner.Sys("ipconfig.exe"), "/flushdns", Write);
-            Done(0, "Réseau réinitialisé. Redémarre le PC pour finir.");
+            Done(winsock, "Réseau réinitialisé : redémarre le PC pour finir", "Winsock n'a pas pu être réinitialisé");
         }
 
         /// <summary>
@@ -322,6 +489,7 @@ namespace Rsolve.Modules
                 var win = Path.Combine(root, "Windows");
                 if (File.Exists(Path.Combine(win, "System32", "config", "SYSTEM"))) found.Add(win);
             }
+            if (found.Count == 0) Write("Astuce : si le disque est chiffré par BitLocker, déverrouille-le d'abord (Outils WinPE > BitLocker).");
             if (found.Count <= 1) return found.FirstOrDefault();
             string Describe(string w)
             {
@@ -347,8 +515,27 @@ namespace Rsolve.Modules
             Write("Windows trouvé : " + win);
             if (DarkMessageBox.Show(FindForm(), "Recréer les fichiers de démarrage pour " + win + " ?", "Rsolve", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes)
             { Done(1, "", "Annulé"); return; }
-            var code = await Runner.RunAsync(Runner.Sys("bcdboot.exe"), "\"" + win + "\" /f ALL", Write);
-            Done(code, "Démarrage réparé. Retire la clé et redémarre.");
+            var (ok, message) = await BootRepair.RepairAsync(win, Write);
+            Done(ok ? 0 : 1, message + " : retire la clé et redémarre", message);
+        }
+
+        async Task RevertPendingAsync()
+        {
+            var win = FindOfflineWindows();
+            if (win == null) { Write("Aucune installation de Windows trouvée (ou choix annulé)."); Done(1); return; }
+            if (!Dialogs.Confirm(FindForm(), "Annuler les mises à jour en attente de " + win + " ?\n\nÀ faire seulement si le PC ne démarre plus depuis une mise à jour. Windows les reproposera plus tard.", true)) { Done(1, "", "Annulé"); return; }
+            var code = await Runner.RunAsync(Runner.Sys("dism.exe"), "/Image:" + Path.GetPathRoot(win) + " /Cleanup-Image /RevertPendingActions", Write);
+            Done(code, "Mises à jour en attente annulées : retire la clé et redémarre (le premier démarrage est long)", "DISM n'a pas pu annuler les mises à jour");
+        }
+
+        async Task OfflineChkdskAsync()
+        {
+            var win = FindOfflineWindows();
+            if (win == null) { Write("Aucune installation de Windows trouvée (ou choix annulé)."); Done(1); return; }
+            var drive = win.Substring(0, 2);
+            if (!Dialogs.Confirm(FindForm(), "Réparer le système de fichiers de " + drive + " ?\n\nSi le disque fait du bruit ou est noté « Mauvais » dans le module Disques, sauvegarde les données AVANT : chkdsk le fait beaucoup travailler.", true)) { Done(1, "", "Annulé"); return; }
+            var code = await Runner.RunAsync(Runner.Sys("chkdsk.exe"), drive + " /f /x", Write);
+            Done(code <= 2 ? 0 : code, code == 0 ? "Aucune erreur sur " + drive : "Erreurs corrigées sur " + drive, "chkdsk n'a pas pu tout corriger");
         }
 
         async Task OfflineSfcAsync()
@@ -357,8 +544,11 @@ namespace Rsolve.Modules
             if (win == null) { Write("Aucune installation de Windows trouvée (ou choix annulé)."); Done(1); return; }
             var root = Path.GetPathRoot(win);
             Write("Windows trouvé : " + win);
-            var code = await Runner.RunAsync(Runner.Sys("sfc.exe"), "/scannow /offbootdir=" + root + " /offwindir=" + win, Write, Encoding.Unicode);
-            Done(code);
+            var all = new StringBuilder();
+            var code = await Long(Runner.Sys("sfc.exe"), "/scannow /offbootdir=" + root + " /offwindir=" + win, l => { lock (all) all.AppendLine(l); }, Encoding.Unicode);
+            var r = LogRules.ReadSfc(all.ToString());
+            Done(r == LogRules.SfcResult.Clean || r == LogRules.SfcResult.Repaired ? 0 : r == LogRules.SfcResult.Unknown ? code : 1,
+                r == LogRules.SfcResult.Repaired ? "Fichiers abîmés trouvés et réparés" : "Vérification terminée, rien d'abîmé", "Vérification incomplète ou fichiers non réparés");
         }
     }
 }

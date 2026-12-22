@@ -73,7 +73,7 @@ namespace Rsolve.UI
                 MinimizeBox = false;
                 ShowInTaskbar = false;
                 StartPosition = FormStartPosition.CenterParent;
-                AutoScaleMode = AutoScaleMode.Dpi;
+                AutoScaleMode = AutoScaleMode.None;
                 KeyPreview = true;
                 try { Icon = Form.ActiveForm?.Icon; } catch { }
                 if (Icon == null) ShowIcon = false;
@@ -83,17 +83,18 @@ namespace Rsolve.UI
                 {
                     Text = text,
                     AutoSize = true,
-                    MaximumSize = new Size(520, 0),
+                    MaximumSize = new Size(Scaling.Px(520), 0),
                     ForeColor = Theme.Text,
                     BackColor = Color.Transparent,
                     Font = Theme.Body,
                     UseMnemonic = false,
                 };
                 var glyph = new IconGlyph(icon) { Size = new Size(36, 36), Visible = icon != MessageBoxIcon.None };
-                var textSize = label.GetPreferredSize(new Size(520, 0));
-                int left = glyph.Visible ? 72 : 24;
-                glyph.Location = new Point(22, 20);
-                label.Location = new Point(left, 22 + Math.Max(0, (36 - textSize.Height) / 2));
+                Scaling.Skip(label);
+                var textSize = label.GetPreferredSize(new Size(Scaling.Px(520), 0));
+                int left = Scaling.Px(icon != MessageBoxIcon.None ? 72 : 24);
+                glyph.Location = new Point(Scaling.Px(22), Scaling.Px(20));
+                label.Location = new Point(left, Scaling.Px(22) + Math.Max(0, (Scaling.Px(36) - textSize.Height) / 2));
 
                 var bar = new FlowLayoutPanel
                 {
@@ -126,7 +127,7 @@ namespace Rsolve.UI
                 Controls.Add(glyph);
                 Controls.Add(label);
                 Controls.Add(bar);
-                ClientSize = new Size(Math.Max(340, left + textSize.Width + 30), Math.Max(36, textSize.Height) + 46 + bar.Height);
+                ClientSize = new Size(Math.Max(Scaling.Px(340), left + textSize.Width + Scaling.Px(30)), Math.Max(Scaling.Px(36), textSize.Height) + Scaling.Px(46 + 54));
                 Shown += (s, e) => accept?.Focus();
                 DarkWindows.Apply(this);
             }
@@ -187,7 +188,7 @@ namespace Rsolve.UI
                 var r = new Rectangle(1, 1, Width - 3, Height - 3);
                 using (var b = new SolidBrush(Theme.Mix(Theme.Surface, _color, 0.22))) g.FillEllipse(b, r);
                 using (var p = new Pen(_color, 2)) g.DrawEllipse(p, r);
-                using (var f = new Font("Segoe UI Semibold", 14f))
+                using (var f = Theme.F("Segoe UI Semibold", 14f))
                     TextRenderer.DrawText(g, _mark, f, r, _color, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
             }
         }

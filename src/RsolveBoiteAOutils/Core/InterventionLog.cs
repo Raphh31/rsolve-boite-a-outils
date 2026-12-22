@@ -33,6 +33,13 @@ namespace Rsolve.Core
             lock (Items) return new List<Entry>(Items);
         }
 
+        /// <summary>Remet les lignes d'une séance reprise après un redémarrage.</summary>
+        public static void Restore(IEnumerable<Entry> entries)
+        {
+            lock (Items) Items.InsertRange(0, entries);
+            try { Changed?.Invoke(); } catch { }
+        }
+
         public static void Clear()
         {
             lock (Items) Items.Clear();

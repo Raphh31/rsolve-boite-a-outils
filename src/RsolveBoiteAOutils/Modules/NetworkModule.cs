@@ -18,7 +18,7 @@ namespace Rsolve.Modules
     {
         readonly ScrollPage _page = new ScrollPage();
         readonly Card _adapters = new Card("Cartes réseau");
-        readonly TextBox _console = Ui.Console();
+        readonly LogBox _console = Ui.Console();
         readonly RButton _test = new RButton("Tester la connexion", true);
         readonly RButton _speed = new RButton("Tester le débit");
 
@@ -29,6 +29,9 @@ namespace Rsolve.Modules
             Controls.Add(_page);
             _page.Add(Ui.Label("Réseau", Theme.H1));
             _page.Add(Ui.Muted("Configuration des cartes réseau et diagnostic de la connexion, étape par étape."));
+            var refresh = new RButton("Actualiser");
+            refresh.Click += (s, e) => { LoadAdapters(); var _ = LoadWifiAsync(); };
+            _page.Add(Ui.Row(refresh));
             _page.Add(_adapters);
 
             var tests = new Card("Diagnostic", "Le test vérifie dans l'ordre : la box (passerelle), internet, la résolution des noms (DNS), puis l'accès aux sites sécurisés.");
@@ -39,6 +42,8 @@ namespace Rsolve.Modules
             _test.Click += async (s, e) => await TestAsync();
             _speed.Click += async (s, e) => await SpeedAsync();
             ServicePointManager.SecurityProtocol |= (SecurityProtocolType)3072;
+            // Deux connexions par site au maximum par défaut : le test de débit en ouvre quatre
+            ServicePointManager.DefaultConnectionLimit = Math.Max(16, ServicePointManager.DefaultConnectionLimit);
         }
 
         public override void OnFirstShow()
@@ -72,7 +77,8 @@ namespace Rsolve.Modules
             var radio = Val("Type de radio", "Radio type");
             var rx = Val("Vitesse de réception (Mbits/s)", "Receive rate (Mbps)");
             var quality = pct >= 70 ? "bon" : pct >= 45 ? "moyen" : "faible";
-            var card = new Card("Wi-Fi");
+            _wifi?.Dispose();
+            var card = _wifi = new Card("Wi-Fi");
             card.Controls.Add(Ui.KeyValues(new[]
             {
                 new KeyValuePair<string, string>("Réseau", ssid),
@@ -86,9 +92,14 @@ namespace Rsolve.Modules
             _page.Body.Controls.SetChildIndex(card, _page.Body.Controls.IndexOf(_adapters) + 1);
         }
 
+        Card _wifi;
+
+        static bool IsVirtual(NetworkInterface n)
+            => new[] { "Hyper-V", "VirtualBox", "VMware", "vEthernet", "TAP-", "WireGuard", "Tailscale", "ZeroTier", "Loopback" }.Any(w => (n.Name + " " + n.Description).IndexOf(w, StringComparison.OrdinalIgnoreCase) >= 0);
+
         void LoadAdapters()
         {
-            while (_adapters.Controls.Count > 1) _adapters.Controls.RemoveAt(1);
+            foreach (var old in _adapters.Controls.Cast<Control>().Skip(1).ToList()) { _adapters.Controls.Remove(old); old.Dispose(); }
             var nics = NetworkInterface.GetAllNetworkInterfaces()
                 .Where(n => n.NetworkInterfaceType != NetworkInterfaceType.Loopback && n.NetworkInterfaceType != NetworkInterfaceType.Tunnel)
                 .OrderByDescending(n => n.OperationalStatus == OperationalStatus.Up)
@@ -106,7 +117,7 @@ namespace Rsolve.Modules
                 _adapters.Controls.Add(Ui.KeyValues(new[]
                 {
                     new KeyValuePair<string, string>("Carte", n.Description),
-                    new KeyValuePair<string, string>("Vitesse", n.Speed > 0 ? (n.Speed / 1_000_000) + " Mb/s" : "?"),
+                    new KeyValuePair<string, string>("Vitesse", n.Speed >= 1_000_000_000 ? (n.Speed / 1e9).ToString("0.#") + " Gb/s" : n.Speed > 0 ? (n.Speed / 1_000_000) + " Mb/s" : "?"),
                     new KeyValuePair<string, string>("Adresse MAC", string.Join(":", n.GetPhysicalAddress().GetAddressBytes().Select(b => b.ToString("X2")))),
                     new KeyValuePair<string, string>("Adresse IP", string.Join(", ", ipv4)),
                     new KeyValuePair<string, string>("Passerelle (box)", gw.Count > 0 ? string.Join(", ", gw) : "aucune"),
@@ -126,67 +137,110 @@ namespace Rsolve.Modules
             try { return p.GetIPv4Properties()?.IsDhcpEnabled == true ? "automatique" : "adresse fixe"; } catch { return "?"; }
         }
 
-        void Write(string s) => Safe(() => _console.AppendText(s + Environment.NewLine));
+        void Write(string s) => _console.Line(s);
 
         async Task TestAsync()
         {
             _test.Enabled = false;
             _console.Clear();
+            var problems = new List<string>();
             await Task.Run(() =>
             {
                 var gw = NetworkInterface.GetAllNetworkInterfaces()
                     .Where(n => n.OperationalStatus == OperationalStatus.Up)
+                    .OrderBy(IsVirtual)   // la vraie carte d'abord, pas celle d'un VPN ou d'une machine virtuelle
                     .SelectMany(n => n.GetIPProperties().GatewayAddresses)
                     .Select(g => g.Address).FirstOrDefault(a => a.AddressFamily == AddressFamily.InterNetwork && !a.Equals(IPAddress.Any));
 
-                if (gw == null) Write("✗ Aucune passerelle : le PC n'est relié à aucune box ou réseau (câble, Wi-Fi, pilote réseau ?).");
-                else if (!Ping(gw.ToString(), "la box (" + gw + ")")) Write("  → Vérifie le câble ou le Wi-Fi, et que la box est allumée.");
+                if (gw == null) { Write("✗ Aucune passerelle : le PC n'est relié à aucune box ou réseau (câble, Wi-Fi, pilote réseau ?)."); problems.Add("aucune box trouvée"); }
+                else
+                {
+                    var box = Ping(gw.ToString(), "la box (" + gw + ")", 10);
+                    if (box < 0) Write("  → Certaines box ne répondent pas à ce test. Si internet ne marche pas non plus : câble, Wi-Fi, box éteinte.");
+                    else if (box > 0.05) { Write("  → Des paquets se perdent entre le PC et la box : signal Wi-Fi faible, câble ou prise défectueux."); problems.Add("pertes entre le PC et la box"); }
+                }
 
-                var net = Ping("1.1.1.1", "internet (1.1.1.1)") | Ping("8.8.8.8", "internet (8.8.8.8)");
-                if (!net) Write("  → La box ne donne pas accès à internet (panne opérateur, box à redémarrer).");
+                var net = Ping("1.1.1.1", "internet (1.1.1.1)", 10);
+                if (net < 0) net = Ping("8.8.8.8", "internet (8.8.8.8)", 10);
+                if (net > 0.05) { Write("  → Connexion instable : si la box répond bien, c'est la ligne ou l'opérateur."); problems.Add("connexion internet instable"); }
 
+                var dns = false;
                 try
                 {
                     var sw = Stopwatch.StartNew();
                     Dns.GetHostAddresses("www.google.com");
-                    Write("✓ Résolution des noms (DNS) : OK en " + sw.ElapsedMilliseconds + " ms");
+                    dns = true;
+                    Write("✓ Noms de sites (DNS) : OK en " + sw.ElapsedMilliseconds + " ms");
                 }
-                catch { Write("✗ Résolution des noms (DNS) : échec  → change de DNS (1.1.1.1) ou réinitialise le réseau."); }
+                catch { Write("✗ Noms de sites (DNS) : échec" + (net >= 0 ? "  → internet marche mais pas le DNS : mets 1.1.1.1 dans la carte réseau, ou réinitialise le réseau (Réparations)." : ".")); problems.Add("DNS en panne"); }
 
+                var web = false;
                 try
                 {
                     var req = (HttpWebRequest)WebRequest.Create("https://www.microsoft.com");
                     req.Method = "HEAD";
                     req.Timeout = 8000;
                     var sw = Stopwatch.StartNew();
-                    using (req.GetResponse()) { }
+                    string date;
+                    try { using (var r = req.GetResponse()) date = r.Headers["Date"]; }
+                    catch (WebException ex) when (ex.Response != null) { date = ex.Response.Headers["Date"]; }
+                    web = true;
                     Write("✓ Sites sécurisés (HTTPS) : OK en " + sw.ElapsedMilliseconds + " ms");
+                    // Une horloge fausse fait échouer les connexions sécurisées, les mails et Windows Update
+                    if (DateTime.TryParse(date, System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.AdjustToUniversal, out var real))
+                    {
+                        var drift = Math.Abs((DateTime.UtcNow - real).TotalMinutes);
+                        if (drift > 3) { Write("✗ Horloge du PC décalée de " + (drift > 120 ? (drift / 60).ToString("0") + " h" : drift.ToString("0") + " min") + "  → Réparations > Remettre à l'heure."); problems.Add("horloge décalée"); }
+                        else Write("✓ Horloge du PC à l'heure");
+                    }
                 }
-                catch (WebException ex) when (ex.Response != null) { Write("✓ Sites sécurisés (HTTPS) : OK"); }
-                catch (Exception ex) { Write("✗ Sites sécurisés (HTTPS) : " + ex.Message + "  → vérifie la date et l'heure du PC, le proxy ou l'antivirus."); }
+                catch (Exception ex) { Write("✗ Sites sécurisés (HTTPS) : " + ex.Message + "  → vérifie la date et l'heure du PC, le proxy ou l'antivirus."); problems.Add("sites sécurisés inaccessibles"); }
+                if (net < 0 && !dns && !web) { Write("  → Le PC n'a pas du tout internet : redémarre la box, puis vois si un autre appareil marche."); problems.Add("pas d'internet"); }
+
+                try
+                {
+                    using (var k = DesktopUser.OpenRegistry(@"Software\Microsoft\Windows\CurrentVersion\Internet Settings"))
+                        if (k?.GetValue("ProxyEnable") is int on && on == 1)
+                        {
+                            Write("! Un proxy est activé (" + (k.GetValue("ProxyServer") as string ?? "?") + ")  → normal en entreprise ; chez un particulier, c'est souvent la trace d'un logiciel indésirable (Paramètres > Réseau > Proxy).");
+                            problems.Add("proxy activé");
+                        }
+                }
+                catch { }
+                try
+                {
+                    var hosts = System.IO.Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System), "drivers", "etc", "hosts");
+                    var lines = System.IO.File.Exists(hosts) ? System.IO.File.ReadAllLines(hosts).Select(l => l.Split('#')[0].Trim()).Where(l => l.Length > 0 && !l.EndsWith("localhost") && !l.Contains("docker.internal")).ToList() : new List<string>();
+                    if (lines.Count > 0) Write("! Le fichier hosts redirige " + lines.Count + " adresse(s) : " + string.Join(", ", lines.Take(3)) + (lines.Count > 3 ? "…" : "") + "  → à vérifier si un site précis ne s'ouvre pas.");
+                }
+                catch { }
             });
-            Write("Test terminé.");
+            var summary = problems.Count == 0 ? "Connexion en ordre." : "À régler : " + string.Join(", ", problems.Distinct()) + ".";
+            Write(summary);
+            InterventionLog.Add("Diagnostic réseau", problems.Count == 0 ? Disks.HealthLevel.Good : Disks.HealthLevel.Caution, summary);
             _test.Enabled = true;
         }
 
-        bool Ping(string host, string label)
+        /// <summary>Part de paquets perdus (0 à 1), ou -1 si rien ne répond.</summary>
+        double Ping(string host, string label, int count)
         {
             try
             {
                 using (var p = new System.Net.NetworkInformation.Ping())
                 {
                     var times = new List<long>();
-                    for (int i = 0; i < 4; i++)
+                    for (int i = 0; i < count; i++)
                     {
                         var r = p.Send(host, 1500);
                         if (r.Status == IPStatus.Success) times.Add(r.RoundtripTime);
+                        else if (i == 2 && times.Count == 0) break;   // trois échecs d'affilée : inutile d'insister
                     }
-                    if (times.Count == 0) { Write("✗ " + label + " : ne répond pas"); return false; }
-                    Write("✓ " + label + " : " + times.Average().ToString("0") + " ms, " + (4 - times.Count) + " perte(s) sur 4");
-                    return true;
+                    if (times.Count == 0) { Write("✗ " + label + " : ne répond pas"); return -1; }
+                    Write("✓ " + label + " : " + times.Average().ToString("0") + " ms en moyenne, " + times.Max() + " au pire, " + (count - times.Count) + " perte(s) sur " + count);
+                    return (double)(count - times.Count) / count;
                 }
             }
-            catch (Exception ex) { Write("✗ " + label + " : " + ex.Message); return false; }
+            catch (Exception ex) { Write("✗ " + label + " : " + (ex.InnerException ?? ex).Message); return -1; }
         }
 
         async Task SpeedAsync()

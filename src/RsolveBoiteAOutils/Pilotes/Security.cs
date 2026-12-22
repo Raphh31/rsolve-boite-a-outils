@@ -142,7 +142,7 @@ namespace RsolvePilotes.Infra
         public static bool IsSignedBy(string path, string publisher)
         {
             if (!IsValid(path)) return false;
-            try { return Rsolve.Core.SafetyRules.SignerMatches(X509Certificate.CreateFromSignedFile(path).Subject, publisher); }
+            try { return SignatureRules.SignerMatches(X509Certificate.CreateFromSignedFile(path).Subject, publisher); }
             catch { return false; }
         }
 

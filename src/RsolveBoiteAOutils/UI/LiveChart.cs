@@ -59,9 +59,9 @@ namespace Rsolve.UI
         {
             var g = e.Graphics;
             g.SmoothingMode = SmoothingMode.AntiAlias;
-            g.Clear(Parent?.BackColor ?? Theme.Bg);
+            g.Clear(Theme.Behind(this));
             var frame = new Rectangle(0, 0, Width - 1, Height - 1);
-            using (var path = Theme.Rounded(frame, 9))
+            using (var path = Theme.Rounded(frame, Scaling.Px(9)))
             using (var b = new SolidBrush(BackColor))
             using (var p = new Pen(Theme.Line))
             {
@@ -70,19 +70,19 @@ namespace Rsolve.UI
             }
 
             // Titre et légende avec la valeur actuelle
-            int x = 12;
-            TextRenderer.DrawText(g, Title, Theme.Bold, new Point(x, 8), Theme.Text);
-            x += TextRenderer.MeasureText(Title, Theme.Bold).Width + 14;
+            int x = Scaling.Px(12);
+            TextRenderer.DrawText(g, Title, Theme.Bold, new Point(x, Scaling.Px(8)), Theme.Text);
+            x += TextRenderer.MeasureText(Title, Theme.Bold).Width + Scaling.Px(14);
             foreach (var s in _series)
             {
                 var last = s.Values.LastOrDefault(v => v.HasValue);
                 var label = s.Name + " " + (last.HasValue ? last.Value.ToString("0", CultureInfo.InvariantCulture) + " " + Unit : "–");
-                using (var b = new SolidBrush(s.Color)) g.FillEllipse(b, x, 13, 8, 8);
-                TextRenderer.DrawText(g, label, Theme.Small, new Point(x + 11, 9), Theme.Muted);
-                x += TextRenderer.MeasureText(label, Theme.Small).Width + 22;
+                using (var b = new SolidBrush(s.Color)) g.FillEllipse(b, x, Scaling.Px(13), Scaling.Px(8), Scaling.Px(8));
+                TextRenderer.DrawText(g, label, Theme.Small, new Point(x + Scaling.Px(11), Scaling.Px(9)), Theme.Muted);
+                x += TextRenderer.MeasureText(label, Theme.Small).Width + Scaling.Px(22);
             }
 
-            var plot = new Rectangle(40, 34, Width - 54, Height - 46);
+            var plot = new Rectangle(Scaling.Px(40), Scaling.Px(34), Width - Scaling.Px(54), Height - Scaling.Px(46));
             if (plot.Width < 20 || plot.Height < 20) return;
 
             float max = FixedMax ?? 0;
@@ -91,9 +91,10 @@ namespace Rsolve.UI
                 foreach (var s in _series)
                     foreach (var v in s.Values)
                         if (v.HasValue && v.Value > max) max = v.Value;
-                max = NiceMax(max * 1.1f);
+                max = max > 0 ? NiceMax(max * 1.1f) : 0;
             }
-            if (max <= 0) max = 1;
+            bool empty = !_series.Any(s => s.Values.Any(v => v.HasValue));
+            if (max <= 0) max = 100;
 
             using (var grid = new Pen(Theme.Mix(Theme.Surface, Theme.Line, 0.7)))
             {
@@ -102,7 +103,7 @@ namespace Rsolve.UI
                     int y = plot.Bottom - plot.Height * i / 4;
                     g.DrawLine(grid, plot.Left, y, plot.Right, y);
                     var t = (max * i / 4).ToString("0", CultureInfo.InvariantCulture);
-                    TextRenderer.DrawText(g, t, Theme.Small, new Rectangle(0, y - 8, plot.Left - 6, 16), Theme.Muted, TextFormatFlags.Right | TextFormatFlags.VerticalCenter);
+                    TextRenderer.DrawText(g, t, Theme.Small, new Rectangle(0, y - Scaling.Px(8), plot.Left - Scaling.Px(6), Scaling.Px(16)), Theme.Muted, TextFormatFlags.Right | TextFormatFlags.VerticalCenter);
                 }
             }
 
@@ -120,6 +121,7 @@ namespace Rsolve.UI
                 }
                 Draw(g, s.Color, pts);
             }
+            if (empty) TextRenderer.DrawText(g, "Pas de mesure", Theme.Small, plot, Theme.Muted, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
         }
 
         static void Draw(Graphics g, Color c, List<PointF> pts)
@@ -173,12 +175,12 @@ namespace Rsolve.UI
         {
             var g = e.Graphics;
             g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
-            g.Clear(Parent?.BackColor ?? Theme.Bg);
+            g.Clear(Theme.Behind(this));
             using (var path = Theme.Rounded(new System.Drawing.Rectangle(0, 0, Width - 1, Height - 1), 7))
             using (var b = new System.Drawing.SolidBrush(Theme.Surface2))
                 g.FillPath(b, path);
-            System.Windows.Forms.TextRenderer.DrawText(g, _caption, Theme.Small, new System.Drawing.Point(10, 6), Theme.Muted);
-            System.Windows.Forms.TextRenderer.DrawText(g, _value, Theme.H1, new System.Drawing.Point(8, 24), _color);
+            System.Windows.Forms.TextRenderer.DrawText(g, _caption, Theme.Small, new System.Drawing.Point(Scaling.Px(10), Scaling.Px(6)), Theme.Muted);
+            System.Windows.Forms.TextRenderer.DrawText(g, _value, Theme.H1, new System.Drawing.Point(Scaling.Px(8), Scaling.Px(24)), _color);
         }
     }
 }
