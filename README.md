@@ -135,6 +135,8 @@ Le résultat est écrit dans `resultat.txt`. GitHub le lance sur une machine Win
 
 **Essais sur disques virtuels** : `RsolveBoiteAOutils.exe --autotest-disques resultat.txt`. Crée de petits disques virtuels, y fait de vrais clonages (plus grand, plus petit, MBR), une réparation du démarrage, un déplacement de partition de récupération et une sauvegarde, compare tous les fichiers, puis supprime tout. Aucun vrai disque n'est touché. GitHub le lance à chaque modification.
 
+**Essai de la clé WinPE** : GitHub fabrique la clé, la démarre dans une machine virtuelle à côté d'un faux PC client, vérifie que l'appli s'affiche, puis lui fait passer son auto-test dans WinPE.
+
 Les branches autres que `main` sont aussi vérifiées (tests + compilation Windows, workflow « Vérification ») sans publier de release ; l'exe compilé est téléchargeable 7 jours dans l'onglet Actions pour l'essayer avant de fusionner.
 
 Charte graphique : `brand/DA-Rsolve.md`. Licences des composants tiers : `THIRD-PARTY-NOTICES.md`.

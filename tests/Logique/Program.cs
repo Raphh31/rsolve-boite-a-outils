@@ -550,6 +550,9 @@ namespace Rsolve.Tests
 
         static void Dock()
         {
+            Rsolve.Core.Check P(string area, HealthLevel l) => new Rsolve.Core.Check { Area = area, Level = l, Text = "" };
+            Check(Rsolve.Core.Check.Headline(new[] { P("Disque", HealthLevel.Good), P("TPM", HealthLevel.Unknown) }) == "Tout est en ordre", "tout va bien");
+            Check(Rsolve.Core.Check.Headline(new[] { P("Disque", HealthLevel.Unknown) }) != "Tout est en ordre", "santé de disque illisible : jamais « tout est en ordre »");
             Check(BitConverter.ToString(UsbDock.Cdb(0xB0, 0xD0, false)) == "A1-08-0E-D0-01-00-4F-C2-A0-B0-00-00", "SMART par la commande 12 octets");
             Check(BitConverter.ToString(UsbDock.Cdb(0xB0, 0xD0, true)) == "85-08-0E-00-D0-00-01-00-00-00-4F-00-C2-A0-B0-00", "SMART par la commande 16 octets");
             Check(BitConverter.ToString(UsbDock.Cdb(0xEC, 0, false)) == "A1-08-0E-00-01-00-00-00-A0-EC-00-00", "identité du disque");

@@ -35,6 +35,7 @@ Boîte à outils de dépannage Windows pour technicien, en **WinForms .NET Frame
 - Tout ce que l'appli installe sur le PC du client est noté avec `Footprint.Remember(...)` (seulement s'il n'y était pas avant) et doit pouvoir être retiré par la Fin d'intervention (`EndModule.Detect`).
 - Toute opération longue ou qui écrit sur un disque : `using (Operations.Begin("nom")) { … }` pour que la fermeture de la fenêtre demande confirmation.
 - Pas de nouvelle dépendance NuGet sans raison forte (un seul exe, DLL intégrées via `EmbeddedLibs`).
+- Police : toujours par `Theme.F(...)` (dans WinPE, `UiFonts` remplace une police absente ou affichée en italique).
 - Toujours penser WinPE : pas de profil utilisateur, X: est un disque en mémoire, le Windows du client n'est ni « boot » ni « system ».
 
 ## Sécurité (ne pas affaiblir)
@@ -51,7 +52,7 @@ Boîte à outils de dépannage Windows pour technicien, en **WinForms .NET Frame
 
 ## Compiler et tester
 
-- Étapes longues de `verif.yml`, demandées dans le message du commit : `[captures]` (images de tous les écrans, aussi dans le journal en Base64) et `[winpe]` (fabrique vraiment une ISO et une clé avec l'ADK). À mettre quand on touche à l'interface ou au script WinPE.
+- Étapes longues de `verif.yml`, demandées dans le message du commit : `[captures]` (images de tous les écrans, aussi dans le journal en Base64) `[winpe]` (fabrique vraiment une ISO et une clé avec l'ADK) et `[winpe] [vm]` (démarre en plus cette clé dans une machine virtuelle Hyper-V, avec un faux PC client : auto-test et captures DANS WinPE, voir `.github/scripts/essai-winpe.ps1`). À mettre quand on touche à l'interface, au script WinPE ou à un module qui sert dans WinPE. `[sans-disques]` saute les essais sur disques virtuels.
 
 - Sur GitHub : `build.yml` (main : tests, compilation, release) et `verif.yml` (autres branches : tests et compilation, sans release).
 - Tests : `dotnet run --project tests/Logique/Logique.csproj -c Release` (marche aussi sous Linux). Une règle pure nouvelle va de préférence dans `Core/SafetyRules.cs` (ou un fichier sans dépendance Windows) avec ses tests dans `tests/Logique/Program.cs`.

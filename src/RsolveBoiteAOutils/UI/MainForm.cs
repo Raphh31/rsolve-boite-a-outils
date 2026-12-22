@@ -126,7 +126,13 @@ namespace Rsolve.UI
             _found.Layout += (s, e) =>
             {
                 var w = _found.ClientSize.Width - 2;
-                foreach (Control c in _found.Controls) if (c.Width != w) c.Width = w;
+                foreach (Control c in _found.Controls)
+                {
+                    // Un résultat peut prendre deux ou trois lignes : jamais coupé, jamais de barre de défilement en bas
+                    var cw = w - c.Margin.Horizontal;
+                    var h = TextRenderer.MeasureText(c.Text, c.Font, new Size(cw - Scaling.Px(18), int.MaxValue), TextFormatFlags.WordBreak | TextFormatFlags.NoPrefix).Height + Scaling.Px(14);
+                    if (c.Width != cw || c.Height != h) c.Size = new Size(cw, h);
+                }
             };
 
             var searchWrap = new Panel { Dock = DockStyle.Top, Height = 34, Padding = new Padding(0, 4, 0, 4), BackColor = Theme.Surface };
@@ -329,8 +335,8 @@ namespace Rsolve.UI
                     var action = a;
                     var b = NavButton(a.Label);
                     b.Font = Theme.Body;
-                    b.Height = 40;
-                    b.Text = "  " + a.Label;
+                    b.Text = a.Label;
+                    b.Padding = new Padding(6, 0, 0, 0);
                     b.Click += (s, e) => { _search.Clear(); Open(action.Module, action.Card); };
                     _found.Controls.Add(b);
                 }

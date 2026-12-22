@@ -116,7 +116,8 @@ namespace Rsolve.Modules
             Ui.Empty(_drives);
             var sys = Root ?? "";
             foreach (var d in DriveInfo.GetDrives().Where(x => { try { return x.IsReady && (x.DriveType == DriveType.Removable || x.DriveType == DriveType.Fixed); } catch { return false; } })
-                         .Where(x => !(Env.IsWinPE && x.Name.StartsWith("X", StringComparison.OrdinalIgnoreCase)))
+                         // Ni WinPE lui-même, ni la partition qui fait démarrer la clé : la remplir l'empêcherait d'être mise à jour
+                         .Where(x => !(Env.IsWinPE && x.Name.StartsWith("X", StringComparison.OrdinalIgnoreCase)) && SafeLabel(x) != "WINPE")
                          .OrderBy(x => string.Equals(x.Name, sys, StringComparison.OrdinalIgnoreCase)))
             {
                 var name = SafeLabel(d);

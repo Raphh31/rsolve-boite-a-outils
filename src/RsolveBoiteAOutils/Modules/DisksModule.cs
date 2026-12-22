@@ -70,10 +70,12 @@ namespace Rsolve.Modules
 
             var bad = _disks.Count(d => d.Level == HealthLevel.Bad);
             var caution = _disks.Count(d => d.Level == HealthLevel.Caution);
+            var unknown = _disks.Count(d => d.Level == HealthLevel.Unknown);
             _status.Text = _disks.Count + " disque(s)" +
                            (bad > 0 ? " · " + bad + " en mauvais état" : "") +
                            (caution > 0 ? " · " + caution + " à surveiller" : "") +
-                           (bad == 0 && caution == 0 ? " · tout va bien" : "");
+                           (unknown > 0 ? " · " + unknown + " à la santé inconnue" : "") +
+                           (bad == 0 && caution == 0 && unknown == 0 ? " · tout va bien" : "");
 
             foreach (var d in _disks)
             {

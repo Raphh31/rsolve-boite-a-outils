@@ -72,7 +72,10 @@ namespace Rsolve.Core
             var bad = list.Count(c => c.Level == HealthLevel.Bad);
             var caution = list.Count(c => c.Level == HealthLevel.Caution);
             return bad > 0 ? bad + " point(s) à traiter en priorité" + (caution > 0 ? ", " + caution + " à surveiller" : "")
-                : caution > 0 ? caution + " point(s) à surveiller, rien d'urgent" : "Tout est en ordre";
+                : caution > 0 ? caution + " point(s) à surveiller, rien d'urgent"
+                // Une santé qu'on n'a pas pu lire n'est pas une bonne santé
+                : list.Any(c => c.Area == "Disque" && c.Level == HealthLevel.Unknown) ? "Rien d'anormal trouvé, mais la santé d'un disque n'a pas pu être lue"
+                : "Tout est en ordre";
         }
 
         /// <summary>
