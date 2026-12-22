@@ -21,6 +21,7 @@ namespace Rsolve
         public static int Run(string dir)
         {
             Directory.CreateDirectory(dir);
+            Watch(Path.Combine(dir, "fige.txt"));
             int n = 0;
             using (var f = new MainForm())
             {
@@ -65,7 +66,26 @@ namespace Rsolve
         static void Pump(int ms)
         {
             var sw = Stopwatch.StartNew();
-            while (sw.ElapsedMilliseconds < ms) { Application.DoEvents(); Thread.Sleep(15); }
+            while (sw.ElapsedMilliseconds < ms) { _beat = Environment.TickCount; Application.DoEvents(); Thread.Sleep(15); }
+        }
+
+        static volatile int _beat;
+
+        /// <summary>L'interface ne répond plus depuis 40 s : écrit où elle est bloquée, puis arrête (sinon l'essai attendrait pour rien).</summary>
+        static void Watch(string file)
+        {
+            var ui = Thread.CurrentThread;
+            _beat = Environment.TickCount;
+            new Thread(() =>
+            {
+                while (unchecked(Environment.TickCount - _beat) < 40000) Thread.Sleep(1000);
+                var where = "";
+#pragma warning disable CS0618   // figer le fil le temps de lire sa pile : seul moyen de savoir où il est bloqué
+                try { ui.Suspend(); try { where = new StackTrace(ui, false).ToString(); } finally { ui.Resume(); } } catch (Exception ex) { where = ex.Message; }
+#pragma warning restore CS0618
+                File.WriteAllText(file, "Interface figée." + Environment.NewLine + where);
+                Environment.Exit(3);
+            }) { IsBackground = true }.Start();
         }
 
         static void Save(Control c, string file, int maxHeight = 10000)

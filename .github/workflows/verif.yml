@@ -93,8 +93,8 @@ jobs:
       # « [vm] » avec « [winpe] » : la clé démarre dans une machine virtuelle, avec un faux PC client, et l'appli s'y teste elle-même
       - name: Clé WinPE démarrée dans une machine virtuelle
         if: ${{ !cancelled() && contains(github.event.head_commit.message, '[winpe]') && contains(github.event.head_commit.message, '[vm]') }}
-        timeout-minutes: 80
-        shell: pwsh
+        timeout-minutes: 60
+        shell: powershell
         run: ./.github/scripts/essai-winpe.ps1 -Vhd (Join-Path $env:RUNNER_TEMP 'cle.vhdx')
 
       # Images de chaque écran, pour relire l'interface sans PC sous la main.

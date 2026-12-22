@@ -160,6 +160,20 @@ foreach ($c in $composants) {
 Info "Espace de travail WinPE : 512 Mo"
 Dism-Ok "espace de travail" @("/Image:$mount", '/Set-ScratchSpace:512')
 
+Info "Polices"
+# L'image de Microsoft n'a pas toutes les variantes de Segoe UI : sans la normale, tous les textes s'affichent en italique
+$polices = @{ 'Segoe UI (TrueType)' = 'segoeui.ttf'; 'Segoe UI Bold (TrueType)' = 'segoeuib.ttf'; 'Segoe UI Semibold (TrueType)' = 'seguisb.ttf'; 'Consolas (TrueType)' = 'consola.ttf' }
+& reg.exe load HKLM\RSOLVE_WINPE "$mount\Windows\System32\config\SOFTWARE" | Out-Null
+if ($LASTEXITCODE -eq 0) {
+    foreach ($p in $polices.GetEnumerator()) {
+        $ici = "$env:SystemRoot\Fonts\$($p.Value)"; $la = "$mount\Windows\Fonts\$($p.Value)"
+        if (-not (Test-Path $la) -and (Test-Path $ici)) { Copy-Item $ici $la; Ok "Ajoutée : $($p.Value)" }
+        if (Test-Path $la) { & reg.exe add "HKLM\RSOLVE_WINPE\Microsoft\Windows NT\CurrentVersion\Fonts" /v $p.Key /t REG_SZ /d $p.Value /f | Out-Null }
+    }
+    for ($i = 0; $i -lt 10; $i++) { & reg.exe unload HKLM\RSOLVE_WINPE | Out-Null; if ($LASTEXITCODE -eq 0) { break }; Start-Sleep 1 }
+    if ($LASTEXITCODE -ne 0) { throw "registre de l'image impossible à refermer" }
+}
+
 Info "Langue, clavier AZERTY et fuseau horaire"
 Dism-Ok "langue" @("/Image:$mount", '/Set-AllIntl:fr-FR') -Facultatif
 Dism-Ok "clavier" @("/Image:$mount", '/Set-InputLocale:040c:0000040c') -Facultatif

@@ -282,7 +282,8 @@ namespace Rsolve.Modules
             {
                 var name = Path.GetFileName(dir);
                 if (SkipProfiles.Contains(name, StringComparer.OrdinalIgnoreCase)) continue;
-                if (!File.Exists(Path.Combine(dir, "NTUSER.DAT"))) continue;
+                // Sans NTUSER.DAT, c'est souvent un compte abîmé (disque mourant) : ses fichiers comptent autant que les autres
+                if (!File.Exists(Path.Combine(dir, "NTUSER.DAT")) && !new[] { "Desktop", "Documents", "Pictures" }.Any(d => Directory.Exists(Path.Combine(dir, d)))) continue;
                 list.Add(name);
             }
             return list;

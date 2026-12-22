@@ -46,6 +46,8 @@ namespace Rsolve
             Test("Bilan : disques", () => Describe(PcChecks.Disks(disks)));
             foreach (var m in typeof(PcChecks).GetMethods(BindingFlags.Public | BindingFlags.Static)
                          .Where(m => m.GetParameters().Length == 0 && (m.ReturnType == typeof(Check) || typeof(IEnumerable<Check>).IsAssignableFrom(m.ReturnType)))
+                         // Dans WinPE, seulement les points que le Bilan y vérifie
+                         .Where(m => !Env.IsWinPE || new[] { "Disks", "FreeSpace", "BitLocker", "Battery" }.Contains(m.Name))
                          .OrderBy(m => m.Name))
             {
                 var method = m;
@@ -115,7 +117,7 @@ namespace Rsolve
                     var missing = new List<string>();
                     foreach (var a in ActionIndex.All.Where(x => (x.WinPE ?? Env.IsWinPE) == Env.IsWinPE))
                     {
-                        if (!f.Titles.Contains(a.Module)) { if (a.Module != "Outils WinPE" && a.Module != "Clé WinPE") missing.Add(a.Label + " → " + a.Module); continue; }
+                        if (!f.Titles.Contains(a.Module)) { if (!Env.IsWinPE && a.Module != "Outils WinPE" && a.Module != "Clé WinPE") missing.Add(a.Label + " → " + a.Module); continue; }
                         if (a.Card == null) continue;
                         using (var v = f.CreateModule(a.Module))
                             if (ModuleView.FindCard(v, a.Card) == null) missing.Add(a.Label + " → " + a.Module + " > " + a.Card);
@@ -135,6 +137,13 @@ namespace Rsolve
                 if (!ok) throw new Exception("rien n'a été lancé (via le Bureau : " + viaDesktop + ")");
                 return viaDesktop ? "par l'Explorateur" : "directement (pas de Bureau sur cette machine)";
             });
+            Test("Polices", () =>
+            {
+                var bad = new[] { "Segoe UI", "Segoe UI Semibold", "Consolas" }.Where(f => !UiFonts.IsUpright(f)).ToList();
+                var used = "textes en " + Theme.Body.Name + ", titres en " + Theme.H1.Name;
+                using (var all = new System.Drawing.Text.InstalledFontCollection())
+                    return bad.Count == 0 ? used : used + " · absentes ou en italique : " + string.Join(", ", bad) + " · installées : " + string.Join(", ", all.Families.Select(f => f.Name));
+            }, ui: true);
             Test("Boîte de message sombre", () =>
             {
                 var t = typeof(DarkMessageBox).GetNestedTypes(BindingFlags.NonPublic).First(x => typeof(Form).IsAssignableFrom(x));

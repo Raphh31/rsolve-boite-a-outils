@@ -32,7 +32,7 @@ namespace Rsolve.UI
         public static readonly Font Mono = F("Consolas", 9.5f);
 
         /// <summary>Police du thème (suit l'échelle forcée des essais).</summary>
-        public static Font F(string family, float size) => new Font(family, size * Scaling.FontBoost);
+        public static Font F(string family, float size) => new Font(UiFonts.Pick(family), size * Scaling.FontBoost);
 
         /// <summary>Premier fond opaque en remontant les parents : les rangées sont transparentes, et « transparent » se dessine en noir.</summary>
         public static Color Behind(Control c)
