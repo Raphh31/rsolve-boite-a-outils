@@ -44,7 +44,6 @@ Set-VMFirmware -VMName $nom -EnableSecureBoot Off -FirstBootDevice (Get-VMHardDi
 $ns = 'root\virtualization\v2'
 $machine = Get-WmiObject -Namespace $ns -Class Msvm_ComputerSystem -Filter "ElementName='$nom'"
 $service = Get-WmiObject -Namespace $ns -Class Msvm_VirtualSystemManagementService
-$clavier = $machine.GetRelated('Msvm_Keyboard') | Select-Object -First 1
 
 Add-Type -AssemblyName System.Drawing
 $script:n = 0
@@ -72,6 +71,9 @@ function PartRsolve([string]$f) {
     } finally { $b.Dispose() }
 }
 function Chercher([string]$mot) {
+    # Le clavier n'existe que machine allumée
+    $clavier = Get-WmiObject -Namespace $ns -Class Msvm_Keyboard -Filter "SystemName='$($machine.Name)'" | Select-Object -First 1
+    if (-not $clavier) { Write-Host "Clavier de la machine virtuelle introuvable : recherche « $mot » pas essayée"; return }
     [void]$clavier.PressKey(0x11); [void]$clavier.TypeKey(0x4B); [void]$clavier.ReleaseKey(0x11); Start-Sleep 2
     # Codes de touches (clavier AZERTY dans WinPE), pas de texte : Hyper-V taperait comme sur un clavier américain
     foreach ($c in $mot.ToUpper().ToCharArray()) { [void]$clavier.TypeKey([int]$c); Start-Sleep -Milliseconds 80 }
