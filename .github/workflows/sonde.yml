@@ -1,0 +1,16 @@
+name: Sonde
+on: push
+permissions: { contents: read }
+jobs:
+  sonde:
+    runs-on: windows-latest
+    steps:
+      - shell: pwsh
+        run: |
+          Get-WindowsFeature | Where-Object { $_.Name -match 'Hyper|Container|Virtual' } | Format-Table Name, InstallState | Out-String | Write-Host
+          Get-Service vmms, vmcompute, hns, HvHost -ErrorAction SilentlyContinue | Format-Table Name, Status, StartType | Out-String | Write-Host
+          (Get-Command New-VM -ErrorAction SilentlyContinue) | Format-Table | Out-String | Write-Host
+          systeminfo | Select-Object -Last 8 | Write-Host
+          try { $vm = New-VM -Name essai -MemoryStartupBytes 1GB -Generation 2 -NoVHD -ErrorAction Stop; Start-VM essai -ErrorAction Stop; Start-Sleep 5; Get-VM | Format-Table | Out-String | Write-Host } catch { Write-Host "New-VM : $_" }
+          Get-ChildItem C:\Windows\Fonts\seg* | Format-Table Name, Length | Out-String | Write-Host
+          $h = Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Fonts'; $h.PSObject.Properties | Where-Object Name -match 'Segoe|Consolas|Tahoma' | ForEach-Object { Write-Host "$($_.Name) = $($_.Value)" }
